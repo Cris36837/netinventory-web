@@ -22,9 +22,11 @@ SELECT setval(
 CREATE TABLE IF NOT EXISTS usuarios (
     id_usuario UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     id_rol INT NOT NULL REFERENCES roles(id_rol) ON DELETE RESTRICT,
+    creado_por UUID REFERENCES usuarios(id_usuario) ON DELETE SET NULL,
     nombre_usuario VARCHAR(100) NOT NULL,
     correo VARCHAR(150) NOT NULL UNIQUE,
     hash_clave VARCHAR(255) NOT NULL,
+    debe_cambiar_clave BOOLEAN NOT NULL DEFAULT FALSE,
     activo BOOLEAN NOT NULL DEFAULT TRUE,
     ultimo_acceso TIMESTAMPTZ
 );

@@ -32,9 +32,15 @@ class Usuario(Base):
 
     id_usuario = Column(UUID(as_uuid=True), primary_key=True)
     id_rol = Column(Integer, ForeignKey("roles.id_rol", ondelete="RESTRICT"), nullable=False)
+    creado_por = Column(
+        UUID(as_uuid=True),
+        ForeignKey("usuarios.id_usuario", ondelete="SET NULL"),
+        nullable=True,
+    )
     nombre_usuario = Column(String(100), nullable=False)
     correo = Column(String(150), nullable=False, unique=True, index=True)
     hash_clave = Column(String(255), nullable=False)
+    debe_cambiar_clave = Column(Boolean, nullable=False, default=False, server_default="false")
     activo = Column(Boolean, nullable=False, default=True)
     ultimo_acceso = Column(DateTime(timezone=True))
     rol = relationship("Rol", back_populates="usuarios")

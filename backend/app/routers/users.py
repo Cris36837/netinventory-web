@@ -21,6 +21,7 @@ admin_required = require_roles("Admin")
 def serialize_user(user: Usuario) -> UserResponse:
     return UserResponse(
         id_usuario=str(user.id_usuario),
+        creado_por=str(user.creado_por) if user.creado_por else None,
         nombre_usuario=user.nombre_usuario,
         correo=user.correo,
         id_rol=user.id_rol,
@@ -69,9 +70,11 @@ async def create_user(
     user = Usuario(
         id_usuario=uuid4(),
         id_rol=role.id_rol,
+        creado_por=actor.id_usuario,
         nombre_usuario=body.nombre_usuario.strip(),
         correo=body.correo.lower(),
         hash_clave=pwd_context.hash(body.password),
+        debe_cambiar_clave=True,
         activo=True,
     )
     db.add(user)
@@ -104,6 +107,11 @@ async def update_user(
         raise HTTPException(status_code=404, detail="Usuario no encontrado")
 
     changes = body.model_dump(exclude_unset=True)
+    if "password" in changes and user.creado_por != actor.id_usuario:
+        raise HTTPException(
+            status_code=403,
+            detail="Solo puedes restablecer la contraseña de usuarios que creaste",
+        )
     was_admin = user.rol.nombre == "Admin"
     target_role = user.rol
     if "correo" in changes and changes["correo"] is not None:
@@ -145,12 +153,13 @@ async def update_user(
         user.nombre_usuario = changes["nombre_usuario"].strip()
     if "password" in changes and changes["password"] is not None:
         user.hash_clave = pwd_context.hash(changes["password"])
+        user.debe_cambiar_clave = True
     if "activo" in changes and changes["activo"] is not None:
         user.activo = changes["activo"]
 
     changed_fields = ", ".join(sorted(changes))
     await record_audit(
-        db, actor, "user.updated",
+        db, actor, "user.password_reset" if "password" in changes else "user.updated",
         f"Usuario '{user.nombre_usuario}' actualizado; campos: {changed_fields}", request,
     )
     await db.commit()

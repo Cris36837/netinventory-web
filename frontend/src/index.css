@@ -528,10 +528,17 @@ td small {
 }
 
 .sidebar-icon {
+  display: grid;
+  flex: 0 0 20px;
   width: 20px;
+  height: 20px;
   color: #7da9ee;
-  font-size: 1.08rem;
-  text-align: center;
+}
+
+.sidebar-icon svg {
+  display: block;
+  width: 20px;
+  height: 20px;
 }
 
 .sidebar-account {
@@ -564,11 +571,17 @@ td small {
 }
 
 .sidebar-logout {
+  display: grid;
+  place-items: center;
   border: 0;
   background: transparent;
   color: #94a3b8;
   cursor: pointer;
-  font-size: 1.1rem;
+}
+
+.sidebar-logout svg {
+  width: 18px;
+  height: 18px;
 }
 
 .dashboard-content {
@@ -768,6 +781,48 @@ td small {
   font-size: clamp(2rem, 4vw, 2.8rem);
 }
 
+.activity-list {
+  display: grid;
+  gap: 0;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-list li {
+  display: flex;
+  gap: 13px;
+  padding: 14px 0;
+  border-top: 1px solid rgba(148, 163, 184, 0.13);
+}
+
+.activity-marker {
+  flex: 0 0 9px;
+  width: 9px;
+  height: 9px;
+  margin-top: 7px;
+  border-radius: 50%;
+  background: #38bdf8;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.45);
+}
+
+.activity-list li div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.activity-list strong {
+  color: #e2e8f0;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.activity-list li span:last-child {
+  color: #8291a8;
+  font-size: 0.78rem;
+}
+
 .stats-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
@@ -810,6 +865,62 @@ td small {
   border: 1px solid rgba(148, 163, 184, 0.2);
   border-radius: 18px;
   padding: 20px;
+}
+
+.modal-backdrop {
+  position: fixed;
+  z-index: 20;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(2, 8, 23, 0.78);
+  backdrop-filter: blur(5px);
+}
+
+.password-prompt {
+  width: min(100%, 620px);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.45);
+}
+
+.password-prompt .data-form {
+  margin: 20px 0 0;
+}
+
+.password-reset-control {
+  display: grid;
+  min-width: 190px;
+  gap: 7px;
+}
+
+.password-reset-control input {
+  min-width: 160px;
+  width: 100%;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 9px;
+  padding: 8px 10px;
+  background: #0f172a;
+  color: #f8fafc;
+}
+
+.text-button {
+  justify-self: start;
+  border: 0;
+  padding: 2px 0;
+  background: transparent;
+  color: #93c5fd;
+  cursor: pointer;
+  font-size: 0.82rem;
+}
+
+.text-button:hover {
+  color: #dbeafe;
+}
+
+.form-actions button:disabled,
+.small-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .panel h2 {

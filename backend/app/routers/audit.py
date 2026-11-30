@@ -11,10 +11,16 @@ from sqlalchemy.orm import selectinload
 
 from ..database import get_db
 from ..models import AuditLog, Usuario
-from .auth import require_roles
+from .auth import get_current_user, require_roles
 
 router = APIRouter(prefix="/api/v1/audit-logs", tags=["Auditoría"])
 auditor_access = require_roles("Admin", "Auditor")
+RECENT_ACTIVITY_ACTIONS = (
+    "device.created",
+    "device.updated",
+    "device.deleted",
+    "devices.bulk_imported",
+)
 
 
 def build_audit_query(
@@ -84,6 +90,31 @@ async def obtener_registros_auditoria(
         .limit(limit)
     )
     return {"items": [serialize_log(log) for log in result.scalars()], "total": total or 0}
+
+
+@router.get("/recent")
+async def obtener_actividad_reciente(
+    _: Annotated[Usuario, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = Query(default=8, ge=1, le=20),
+):
+    result = await db.execute(
+        select(AuditLog)
+        .options(selectinload(AuditLog.usuario))
+        .where(AuditLog.accion.in_(RECENT_ACTIVITY_ACTIONS))
+        .order_by(AuditLog.fecha_creacion.desc(), AuditLog.id_auditoria.desc())
+        .limit(limit)
+    )
+    return [
+        {
+            "id_auditoria": log.id_auditoria,
+            "usuario": log.usuario.nombre_usuario if log.usuario else "Usuario eliminado",
+            "accion": log.accion,
+            "detalles": log.detalles,
+            "fecha_creacion": log.fecha_creacion,
+        }
+        for log in result.scalars()
+    ]
 
 
 @router.get("/export")

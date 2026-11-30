@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { formatApiError } from '../utils/errors';
 import ListControls from './ListControls';
+import useSearchPagination from '../utils/useSearchPagination';
 
 const emptySubnet = { cidr: '', etiqueta_vlan: '', nombre_segmento: '', descripcion: '' };
 
-export default function IpamPanel({ apiRequest, user }) {
+export default function IpamPanel({ apiRequest, user, devices = [] }) {
   const [subnets, setSubnets] = useState([]);
   const [subnetSearch, setSubnetSearch] = useState('');
   const [selectedSubnetId, setSelectedSubnetId] = useState('');
@@ -17,6 +18,8 @@ export default function IpamPanel({ apiRequest, user }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(true);
+  const assetDevices = devices.filter((device) => device.ip_gestion);
+  const assetIpList = useSearchPagination(assetDevices);
   const selectedSubnet = subnets.find((subnet) => String(subnet.id_vlan) === selectedSubnetId);
   const matchingSubnets = subnets.filter((subnet) => (
     `VLAN ${subnet.etiqueta_vlan} ${subnet.nombre_segmento} ${subnet.cidr}`
@@ -146,9 +149,55 @@ export default function IpamPanel({ apiRequest, user }) {
   };
 
   return (
+    <>
     <section className="panel">
-      <h2>Gestión IPAM</h2>
-      <p className="muted">Consulta las IP ocupadas por activos y administra reservas de cada subred.</p>
+      <div className="panel-heading">
+        <div>
+          <h2>Direcciones IP de activos</h2>
+          <p className="muted">IP de gestión asignadas directamente a los activos; no requieren registrar una subred.</p>
+        </div>
+        <span className="muted">{assetIpList.total} activos con IP</span>
+      </div>
+      {assetIpList.total ? (
+        <>
+          <ListControls
+            search={assetIpList.search}
+            onSearchChange={assetIpList.setSearch}
+            page={assetIpList.page}
+            pageSize={assetIpList.pageSize}
+            total={assetIpList.total}
+            onPageChange={assetIpList.setPage}
+            onPageSizeChange={assetIpList.setPageSize}
+            placeholder="Buscar IP, host o estado"
+            label="Buscar IP entre los activos"
+          />
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Dirección IP</th><th>Activo</th><th>Tipo</th><th>Estado operativo</th></tr>
+              </thead>
+              <tbody>
+                {assetIpList.pageItems.map((device) => (
+                  <tr key={device.id_dispositivo}>
+                    <td>{device.ip_gestion}</td>
+                    <td>{device.nombre_host}</td>
+                    <td>{device.categoria} · {device.fabricante} {device.modelo}</td>
+                    <td><span className={`status-pill ${device.estado_operativo}`}>{device.estado_operativo}</span></td>
+                  </tr>
+                ))}
+                {!assetIpList.pageItems.length ? (
+                  <tr><td colSpan="4" className="muted">No hay activos que coincidan con la búsqueda.</td></tr>
+                ) : null}
+              </tbody>
+            </table>
+          </div>
+        </>
+      ) : <p className="muted">No hay activos con una IP de gestión registrada.</p>}
+    </section>
+
+    <section className="panel">
+      <h2>Subredes y direcciones disponibles</h2>
+      <p className="muted">Administra rangos CIDR y consulta las IP ocupadas o reservadas dentro de cada subred.</p>
       {error ? <div className="error-box page-message">{error}</div> : null}
       {notice ? <div className="success-box page-message">{notice}</div> : null}
 
@@ -275,5 +324,6 @@ export default function IpamPanel({ apiRequest, user }) {
         </>
       ) : null}
     </section>
+    </>
   );
 }

@@ -26,6 +26,18 @@ async def initialize_database() -> None:
         )
         await connection.execute(
             text(
+                "ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS creado_por UUID "
+                "REFERENCES usuarios(id_usuario) ON DELETE SET NULL"
+            )
+        )
+        await connection.execute(
+            text(
+                "ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS debe_cambiar_clave "
+                "BOOLEAN NOT NULL DEFAULT FALSE"
+            )
+        )
+        await connection.execute(
+            text(
                 "CREATE UNIQUE INDEX IF NOT EXISTS uq_dispositivos_mac_address "
                 "ON dispositivos (mac_address)"
             )

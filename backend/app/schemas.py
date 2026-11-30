@@ -9,6 +9,12 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, JsonValue, field_va
 DeviceState = Literal["activo", "mantenimiento", "inactivo"]
 
 
+def validate_password_bytes(value: str) -> str:
+    if len(value.encode("utf-8")) > 72:
+        raise ValueError("La contraseña no puede superar 72 bytes UTF-8")
+    return value
+
+
 class UserCreate(BaseModel):
     nombre_usuario: str = Field(min_length=2, max_length=100)
     correo: EmailStr
@@ -18,9 +24,7 @@ class UserCreate(BaseModel):
     @field_validator("password")
     @classmethod
     def validate_password_bytes(cls, value: str) -> str:
-        if len(value.encode("utf-8")) > 72:
-            raise ValueError("La contraseña no puede superar 72 bytes UTF-8")
-        return value
+        return validate_password_bytes(value)
 
 
 class UserUpdate(BaseModel):
@@ -33,21 +37,29 @@ class UserUpdate(BaseModel):
     @field_validator("password")
     @classmethod
     def validate_password_bytes(cls, value: str | None) -> str | None:
-        if value is not None and len(value.encode("utf-8")) > 72:
-            raise ValueError("La contraseña no puede superar 72 bytes UTF-8")
-        return value
+        return validate_password_bytes(value) if value is not None else None
 
 
 class UserResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id_usuario: str
+    creado_por: str | None
     nombre_usuario: str
     correo: EmailStr
     id_rol: int
     rol: str
     activo: bool
     ultimo_acceso: str | None
+
+
+class PasswordChangeRequest(BaseModel):
+    password: str = Field(min_length=8, max_length=72)
+
+    @field_validator("password")
+    @classmethod
+    def validate_password_bytes(cls, value: str) -> str:
+        return validate_password_bytes(value)
 
 
 class DeviceCreate(BaseModel):

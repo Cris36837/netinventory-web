@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Annotated, Callable
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
 from passlib.context import CryptContext
@@ -15,6 +15,7 @@ from sqlalchemy.orm import selectinload
 
 from ..database import get_db
 from ..models import Usuario
+from ..schemas import PasswordChangeRequest
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Autenticación"])
 
@@ -34,6 +35,7 @@ class LoginRequest(BaseModel):
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
+    requiere_cambio_clave: bool
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -69,7 +71,11 @@ async def login(credentials: LoginRequest, db: AsyncSession = Depends(get_db)):
         SECRET_KEY,
         algorithm=ALGORITHM,
     )
-    return {"access_token": access_token, "token_type": "bearer"}
+    return {
+        "access_token": access_token,
+        "token_type": "bearer",
+        "requiere_cambio_clave": user.debe_cambiar_clave,
+    }
 
 
 async def get_current_user(
@@ -124,6 +130,25 @@ async def get_current_user(
     return user
 
 
+@router.post("/change-password")
+async def change_password(
+    body: PasswordChangeRequest,
+    request: Request,
+    user: Annotated[Usuario, Depends(get_current_user)],
+    db: AsyncSession = Depends(get_db),
+):
+    from .audit import record_audit
+
+    user.hash_clave = pwd_context.hash(body.password)
+    user.debe_cambiar_clave = False
+    await record_audit(
+        db, user, "user.password_changed",
+        f"Usuario '{user.nombre_usuario}' actualizó su contraseña", request,
+    )
+    await db.commit()
+    return {"password_changed": True}
+
+
 def require_roles(*allowed_roles: str) -> Callable:
     async def role_dependency(
         current_user: Annotated[Usuario, Depends(get_current_user)],
@@ -142,9 +167,11 @@ def require_roles(*allowed_roles: str) -> Callable:
 async def get_me(current_user: Annotated[Usuario, Depends(get_current_user)]):
     return {
         "id_usuario": str(current_user.id_usuario),
+        "creado_por": str(current_user.creado_por) if current_user.creado_por else None,
         "nombre_usuario": current_user.nombre_usuario,
         "correo": current_user.correo,
         "id_rol": current_user.id_rol,
         "rol": current_user.rol.nombre,
         "activo": current_user.activo,
+        "debe_cambiar_clave": current_user.debe_cambiar_clave,
     }
