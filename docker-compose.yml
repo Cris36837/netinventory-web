@@ -36,6 +36,9 @@ services:
       DATABASE_URL: postgresql+asyncpg://netuser:netpassword123@postgres:5432/netinventory_db
       JWT_SECRET_KEY: netinventory-local-development-key-change-before-deployment-2026
       JWT_ALGORITHM: HS256
+      INITIAL_ADMIN_NAME: ${INITIAL_ADMIN_NAME:-Admin local}
+      INITIAL_ADMIN_EMAIL: ${INITIAL_ADMIN_EMAIL:-admin@netinventory.com}
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-NetInventoryLocalAdmin2026!}
       MONITORING_INTERVAL_SECONDS: ${MONITORING_INTERVAL_SECONDS:-60}
     ports:
       - "${BACKEND_PORT:-8000}:8000"

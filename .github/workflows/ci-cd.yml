@@ -57,6 +57,8 @@ jobs:
       POSTGRES_PASSWORD: ci-only-password
       DATABASE_URL: postgresql+asyncpg://netinventory_ci:ci-only-password@postgres:5432/netinventory_ci
       JWT_SECRET_KEY: ci-only-secret-key-not-for-deployments-0000000000000000
+      INITIAL_ADMIN_EMAIL: admin@ci.invalid
+      INITIAL_ADMIN_PASSWORD: CI-only-initial-password-not-for-deployment
     steps:
       - uses: actions/checkout@v4
       - name: Validate production Compose

@@ -31,17 +31,6 @@ CREATE TABLE IF NOT EXISTS usuarios (
     ultimo_acceso TIMESTAMPTZ
 );
 
-INSERT INTO usuarios (id_usuario, id_rol, nombre_usuario, correo, hash_clave, activo)
-VALUES (
-    'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11',
-    1,
-    'Admin',
-    'admin@netinventory.com',
-    '$2b$12$OI.7R4zF66lY.FtBmAKv/Ojy4D1syfIRf6Ujj49D8mvJfLF0Ot6X.',
-    TRUE
-)
-ON CONFLICT (correo) DO NOTHING;
-
 CREATE TABLE IF NOT EXISTS tipos_dispositivo (
     id_tipo SERIAL PRIMARY KEY,
     categoria VARCHAR(40) NOT NULL,

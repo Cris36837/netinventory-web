@@ -84,12 +84,12 @@ En ese caso, abre `http://localhost:8080` o `http://<IP-del-equipo-con-Docker>:8
 
 ### Uso inicial y solución de problemas
 
-La base inicial incluye una cuenta de desarrollo:
+En desarrollo, el primer arranque crea una cuenta local:
 
 - Correo: `admin@netinventory.com`
-- Contraseña: `admin123`
+- Contraseña: `NetInventoryLocalAdmin2026!`
 
-Inicia sesión con esas credenciales y cambia la contraseña antes de cualquier uso fuera de una demostración local. Admin puede gestionar usuarios y activos; Técnico puede gestionar activos y ejecutar diagnósticos; Auditor tiene acceso de consulta. Los cambios de datos se guardan en la base de datos local del equipo.
+Inicia sesión con esas credenciales y cambia la contraseña antes de cualquier uso fuera de una demostración local. La cuenta solicita actualizarla al iniciar sesión; el cambio se puede omitir en el entorno local. Admin puede gestionar usuarios y activos; Técnico puede gestionar activos y ejecutar diagnósticos; Auditor tiene acceso de consulta. Los cambios de datos se guardan en la base de datos local del equipo.
 
 Si la página de login abre pero el dashboard no carga, comprueba los servicios y consulta los registros:
 
@@ -104,10 +104,10 @@ También puedes comprobar la API desde el equipo con Docker abriendo `http://loc
 
 ## Inicio de sesión y autenticación
 
-La base inicial crea el usuario de desarrollo:
+En desarrollo, el primer arranque crea el usuario local:
 
 - Correo: `admin@netinventory.com`
-- Contraseña: `admin123`
+- Contraseña: `NetInventoryLocalAdmin2026!`
 
 Inicia sesión desde el frontend con esas credenciales. El backend busca el correo en PostgreSQL, compara la contraseña con el hash bcrypt almacenado y solo entonces emite un JWT con vigencia de 60 minutos. El frontend guarda el token en `localStorage` y lo usa para permitir la navegación al dashboard; no hay renovación automática del token.
 
@@ -120,7 +120,7 @@ Petición:
 ```json
 {
   "correo": "admin@netinventory.com",
-  "password": "admin123"
+  "password": "NetInventoryLocalAdmin2026!"
 }
 ```
 
@@ -245,60 +245,69 @@ Ejemplo de simulación:
 }
 ```
 
-El usuario `admin@netinventory.com` con contraseña `admin123` es una cuenta **solo de desarrollo**. En una base persistente existente, un conflicto de correo no reemplaza la cuenta ni su contraseña. Si la contraseña no es válida, inicia sesión con una cuenta Admin existente y restablece la contraseña mediante gestión de usuarios, o prepara explícitamente un entorno de desarrollo nuevo. No borres volúmenes con datos que quieras conservar.
+La cuenta incluida en `docker-compose.yml` es **solo para desarrollo local**. `database/init.sql` no contiene credenciales ni crea usuarios; FastAPI crea un administrador inicial desde variables de entorno y exige una contraseña de al menos 16 bytes. En una base persistente, el administrador configurado no se reemplaza. Si actualizas una base que contiene la cuenta inicial antigua y su hash original, el arranque reemplaza esas credenciales por los valores de entorno y marca el cambio de contraseña como pendiente. No borres volúmenes con datos que quieras conservar.
 
 Prueba del login desde una terminal:
 
 ```bash
 curl -X POST http://localhost:8000/api/v1/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"correo":"admin@netinventory.com","password":"admin123"}'
+  -d '{"correo":"admin@netinventory.com","password":"NetInventoryLocalAdmin2026!"}'
 ```
 
 ### Configuración y seguridad
 
 En Docker Compose, `DATABASE_URL`, `JWT_SECRET_KEY` y `JWT_ALGORITHM` configuran la conexión a PostgreSQL y la firma de tokens. `API_PROXY_TARGET` apunta el proxy de desarrollo del frontend al servicio backend en la red interna de Docker; en ejecución local de Vite, el valor predeterminado es `http://localhost:8000`.
 
-Las credenciales y la clave JWT incluidas en `docker-compose.yml` son exclusivamente valores locales de desarrollo. El backend no inicia si `JWT_SECRET_KEY` no está configurada con al menos 32 bytes. Antes de desplegar en un entorno real, genera una clave aleatoria y privada, configúrala como secreto de entorno, no publiques credenciales y sirve la aplicación mediante HTTPS. La cuenta inicial también usa una contraseña conocida: cámbiala antes de cualquier uso fuera del entorno local.
+Las credenciales y la clave JWT incluidas en `docker-compose.yml` son exclusivamente valores locales de desarrollo. En producción, `docker-compose.prod.yml` requiere una clave JWT de al menos 32 bytes y el correo/contraseña del administrador inicial; no uses las credenciales de desarrollo ni publiques el archivo `.env`. La contraseña inicial debe tener al menos 16 bytes y se almacena como hash bcrypt. El inicio de sesión no precarga ni revela credenciales.
 
-## CI/CD y despliegue en Kali Linux
+## CI/CD y despliegue en Ubuntu con Cloudflare Tunnel
 
-El workflow `.github/workflows/ci-cd.yml` se ejecuta en Pull Requests y al subir cambios a `main`. Comprueba lint y compilación del frontend, sintaxis del backend, configuración Compose de producción y construcción de las imágenes. En este momento no ejecuta pruebas unitarias del backend, porque la suite local no se ha agregado al repositorio. El despliegue a Kali se ejecuta en un runner autohospedado y permanece desactivado hasta que se configure la variable `DEPLOY_ENABLED` como `true` en GitHub Actions. Una vez configurado, despliega al subir cambios a `main` o al ejecutar manualmente el workflow en esa rama.
+El workflow `.github/workflows/ci-cd.yml` se ejecuta en Pull Requests y al subir cambios a `main`. Comprueba lint y compilación del frontend, sintaxis del backend, configuración Compose de producción y construcción de las imágenes. El paso de despliegue del workflow usa un runner autohospedado y permanece desactivado por defecto; no es necesario para desplegar manualmente en la VM.
 
-`docker-compose.prod.yml` sirve el frontend compilado mediante Nginx, reenvía `/api` al backend y no publica PostgreSQL ni Redis. En Kali instala Docker Engine y Docker Compose v2, clona este repositorio en `/opt/netinventory` y crea allí un archivo `.env` con permisos restringidos:
+`docker-compose.prod.yml` sirve el frontend compilado mediante Nginx, reenvía `/api` al backend y no publica PostgreSQL ni Redis. El puerto del frontend se enlaza solo a `127.0.0.1`; Cloudflare Tunnel será la única entrada pública. En Ubuntu, clona este repositorio y crea un archivo `.env` en la carpeta del proyecto con permisos restringidos:
 
 ```dotenv
 POSTGRES_DB=netinventory_db
 POSTGRES_USER=netuser
-POSTGRES_PASSWORD=REEMPLAZAR_POR_UN_SECRETO_HEX
-DATABASE_URL=postgresql+asyncpg://netuser:REEMPLAZAR_POR_EL_MISMO_SECRETO_HEX@postgres:5432/netinventory_db
-JWT_SECRET_KEY=REEMPLAZAR_POR_OTRO_SECRETO_HEX_DE_64_CARACTERES
+POSTGRES_PASSWORD=PEGAR_UN_SECRETO_HEX_DE_64_CARACTERES
+DATABASE_URL=postgresql+asyncpg://netuser:PEGAR_EL_MISMO_SECRETO_HEX@postgres:5432/netinventory_db
+JWT_SECRET_KEY=PEGAR_OTRO_SECRETO_HEX_DE_64_CARACTERES
 JWT_ALGORITHM=HS256
+INITIAL_ADMIN_NAME=Administrador
+INITIAL_ADMIN_EMAIL=admin@netinventory.org
+INITIAL_ADMIN_PASSWORD=PEGAR_UN_SECRETO_HEX_DE_64_CARACTERES
 FRONTEND_PORT=8080
 MONITORING_INTERVAL_SECONDS=60
 ```
 
-En Kali genera por separado los valores de contraseña y clave JWT con `openssl rand -hex 32`; usa la contraseña hexadecimal también en `DATABASE_URL` y `POSTGRES_PASSWORD`. No subas `.env` al repositorio. Inicia el entorno en la VM con:
+Genera cada valor privado por separado con `openssl rand -hex 32`; usa el mismo valor para `POSTGRES_PASSWORD` y en `DATABASE_URL`. La contraseña hexadecimal de 64 caracteres sirve como contraseña inicial del administrador y obliga a cambiarla al primer inicio de sesión. Guarda esa contraseña fuera de la VM para poder iniciar sesión. Protege el archivo y valida Compose antes de levantar servicios:
 
 ```bash
 chmod 600 .env
+docker compose --env-file .env -f docker-compose.prod.yml config --quiet
 docker compose --env-file .env -f docker-compose.prod.yml up --build -d
 docker compose --env-file .env -f docker-compose.prod.yml ps
 ```
 
-El sitio queda disponible en `http://<IP-de-la-VM>:8080`. Para exponerlo públicamente configura HTTPS mediante un proxy inverso y no abras los puertos de PostgreSQL o Redis. Este Compose crea un volumen de producción separado; no copia automáticamente la base de datos local.
-
-Para habilitar el runner autohospedado, abre el repositorio en GitHub y ve a **Settings → Actions → Runners → New self-hosted runner**. Selecciona Linux x64 y sigue las instrucciones mostradas en Kali. El workflow usa las etiquetas predeterminadas `self-hosted`, `Linux` y `X64`. Ejecuta el runner como servicio bajo un usuario no root. Ese usuario necesita acceso de escritura a `/opt/netinventory` y permiso para ejecutar Docker. Por ejemplo, con una cuenta de despliegue dedicada:
+Comprueba que los servicios estén `healthy`, que Nginx responda localmente y que la API esté sana:
 
 ```bash
-useradd --create-home --shell /bin/bash netdeploy
-usermod -aG docker netdeploy
-chown -R netdeploy:netdeploy /opt/netinventory
+curl -I http://127.0.0.1:8080/
+docker compose --env-file .env -f docker-compose.prod.yml exec -T backend \
+  python -c 'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=5).read().decode())'
 ```
 
-El runner debe estar en línea para que el job de despliegue se ejecute. El grupo `docker` concede privilegios equivalentes a root, así que limita el acceso a la cuenta de despliegue. No compartas el token temporal de registro.
+Cuando estas comprobaciones pasen, en Cloudflare Zero Trust abre **Networks → Tunnels → netinventory-ubuntu → Public Hostnames** y agrega:
 
-En **Settings → Secrets and variables → Actions → Variables**, agrega `DEPLOY_ENABLED` con valor `true` y `DEPLOY_PATH` con valor `/opt/netinventory`. No se requieren secretos SSH: el runner se conecta a GitHub de forma saliente y ejecuta el despliegue localmente. La carpeta de despliegue debe ser un clon limpio de `main`, y el usuario del runner necesita acceso de lectura al repositorio.
+- Subdominio: `app`
+- Dominio: `netinventory.org`
+- Tipo de servicio: `HTTP`
+- URL de origen: `http://localhost:8080`
+
+Cloudflare Tunnel crea la ruta DNS y entrega HTTPS en el borde; no abras puertos 80/443/8080 en UFW ni crees un registro A/AAAA público para la VM. El tráfico entre el navegador y Cloudflare usa el certificado administrado por Cloudflare, y el conector inicia una conexión saliente hacia Cloudflare. Confirma con el profesor que este TLS en el borde satisface el requisito del sprint si la rúbrica pide explícitamente instalar Let's Encrypt en el servidor. No crees el hostname público hasta comprobar el despliegue local. Este Compose usa un volumen de producción separado y no copia automáticamente la base de datos de desarrollo.
+
+El backend conserva únicamente `NET_RAW` para el sondeo ICMP; PostgreSQL y el backend no publican puertos en el host. No escales el backend a varias réplicas: el monitor periódico se ejecuta dentro del proceso FastAPI y cada réplica duplicaría los sondeos.
 
 ## Desarrollo local sin Docker
 
@@ -317,6 +326,9 @@ cd backend
 python -m pip install -r requirements.txt
 $env:DATABASE_URL = "postgresql+asyncpg://netuser:netpassword123@localhost:5432/netinventory_db"
 $env:JWT_SECRET_KEY = "netinventory-local-development-key-change-before-deployment-2026"
+$env:INITIAL_ADMIN_NAME = "Admin local"
+$env:INITIAL_ADMIN_EMAIL = "admin@netinventory.com"
+$env:INITIAL_ADMIN_PASSWORD = "NetInventoryLocalAdmin2026!"
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 

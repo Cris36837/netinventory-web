@@ -27,7 +27,17 @@ services:
       DATABASE_URL: ${DATABASE_URL:?Define DATABASE_URL en .env}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Define JWT_SECRET_KEY en .env}
       JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+      INITIAL_ADMIN_NAME: ${INITIAL_ADMIN_NAME:-NetInventory Administrator}
+      INITIAL_ADMIN_EMAIL: ${INITIAL_ADMIN_EMAIL:?Define INITIAL_ADMIN_EMAIL en .env}
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:?Define INITIAL_ADMIN_PASSWORD en .env}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
       MONITORING_INTERVAL_SECONDS: ${MONITORING_INTERVAL_SECONDS:-60}
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_RAW
+    security_opt:
+      - no-new-privileges:true
     expose:
       - "8000"
     healthcheck:
@@ -50,7 +60,10 @@ services:
       backend:
         condition: service_healthy
     ports:
-      - "${FRONTEND_PORT:-8080}:80"
+      - target: 80
+        published: "${FRONTEND_PORT:-8080}"
+        host_ip: 127.0.0.1
+        protocol: tcp
 
 volumes:
   postgres_prod_data:

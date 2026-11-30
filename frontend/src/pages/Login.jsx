@@ -4,7 +4,7 @@ import { formatApiError } from '../utils/errors';
 
 export default function Login() {
   const navigate = useNavigate();
-  const [form, setForm] = useState({ correo: 'admin@netinventory.com', password: 'admin123' });
+  const [form, setForm] = useState({ correo: '', password: '' });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
