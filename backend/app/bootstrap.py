@@ -69,6 +69,12 @@ async def initialize_database() -> None:
         )
         await connection.execute(
             text(
+                "ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS welcome_email_sent "
+                "BOOLEAN NOT NULL DEFAULT TRUE"
+            )
+        )
+        await connection.execute(
+            text(
                 "CREATE UNIQUE INDEX IF NOT EXISTS uq_dispositivos_mac_address "
                 "ON dispositivos (mac_address)"
             )
@@ -145,6 +151,7 @@ async def initialize_database() -> None:
                         correo=email,
                         hash_clave=password_context.hash(password),
                         debe_cambiar_clave=True,
+                        welcome_email_sent=False,
                         activo=True,
                     )
                 )

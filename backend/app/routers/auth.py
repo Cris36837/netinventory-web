@@ -1,23 +1,26 @@
+import logging
 import os
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Callable
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
 from passlib.context import CryptContext
 from passlib.exc import UnknownHashError
 from pydantic import BaseModel, EmailStr
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from ..database import get_db
 from ..models import Usuario
 from ..schemas import PasswordChangeRequest
+from ..welcome_email import deliver_welcome_email
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Autenticación"])
+logger = logging.getLogger(__name__)
 
 SECRET_KEY = os.getenv("JWT_SECRET_KEY", "")
 if len(SECRET_KEY.encode("utf-8")) < 32:
@@ -39,7 +42,11 @@ class TokenResponse(BaseModel):
 
 
 @router.post("/login", response_model=TokenResponse)
-async def login(credentials: LoginRequest, db: AsyncSession = Depends(get_db)):
+async def login(
+    credentials: LoginRequest,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+):
     result = await db.execute(
         select(Usuario)
         .options(selectinload(Usuario.rol))
@@ -59,7 +66,25 @@ async def login(credentials: LoginRequest, db: AsyncSession = Depends(get_db)):
         )
 
     user.ultimo_acceso = datetime.now(timezone.utc)
+    welcome_claim = await db.execute(
+        update(Usuario)
+        .where(
+            Usuario.id_usuario == user.id_usuario,
+            Usuario.welcome_email_sent.is_(False),
+        )
+        .values(welcome_email_sent=True)
+        .returning(Usuario.id_usuario)
+    )
+    send_welcome_email = welcome_claim.scalar_one_or_none() is not None
     await db.commit()
+
+    if send_welcome_email:
+        background_tasks.add_task(
+            deliver_welcome_email,
+            user.id_usuario,
+            user.nombre_usuario,
+            user.correo,
+        )
 
     expires_at = datetime.now(timezone.utc) + timedelta(minutes=60)
     access_token = jwt.encode(

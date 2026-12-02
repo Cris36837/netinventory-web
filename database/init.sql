@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS usuarios (
     correo VARCHAR(150) NOT NULL UNIQUE,
     hash_clave VARCHAR(255) NOT NULL,
     debe_cambiar_clave BOOLEAN NOT NULL DEFAULT FALSE,
+    welcome_email_sent BOOLEAN NOT NULL DEFAULT FALSE,
     activo BOOLEAN NOT NULL DEFAULT TRUE,
     ultimo_acceso TIMESTAMPTZ
 );

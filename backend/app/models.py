@@ -41,6 +41,7 @@ class Usuario(Base):
     correo = Column(String(150), nullable=False, unique=True, index=True)
     hash_clave = Column(String(255), nullable=False)
     debe_cambiar_clave = Column(Boolean, nullable=False, default=False, server_default="false")
+    welcome_email_sent = Column(Boolean, nullable=False, default=False, server_default="false")
     activo = Column(Boolean, nullable=False, default=True)
     ultimo_acceso = Column(DateTime(timezone=True))
     rol = relationship("Rol", back_populates="usuarios")
