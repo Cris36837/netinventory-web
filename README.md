@@ -39,6 +39,9 @@ Espera a que PostgreSQL y el backend aparezcan como `healthy` en `docker compose
 | Frontend | http://localhost:5173 |
 | API y documentación OpenAPI (opcional) | http://localhost:8000/docs |
 | Salud de la API (opcional) | http://localhost:8000/health |
+| Bandeja local de correos de prueba | http://localhost:8025 |
+
+En desarrollo, el primer inicio de sesión de cada cuenta nueva genera un correo de bienvenida que queda capturado por Mailpit; no se envía a Internet. Las cuentas que ya existían antes de esta función se consideran notificadas. Puedes revisar el mensaje en la bandeja local de Mailpit.
 
 La salida de `docker compose ps` permite verificar que los contenedores están activos. Para ver los registros del backend mientras funciona:
 
@@ -261,6 +264,8 @@ En Docker Compose, `DATABASE_URL`, `JWT_SECRET_KEY` y `JWT_ALGORITHM` configuran
 
 Las credenciales y la clave JWT incluidas en `docker-compose.yml` son exclusivamente valores locales de desarrollo. En producción, `docker-compose.prod.yml` requiere una clave JWT de al menos 32 bytes y el correo/contraseña del administrador inicial; no uses las credenciales de desarrollo ni publiques el archivo `.env`. La contraseña inicial debe tener al menos 16 bytes y se almacena como hash bcrypt. El inicio de sesión no precarga ni revela credenciales.
 
+El correo de bienvenida se envía una sola vez, después del primer inicio de sesión exitoso de cada cuenta nueva. Para producción configura `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL` y `SMTP_STARTTLS` en `.env` con los datos de tu proveedor SMTP. El envío ocurre en segundo plano y un fallo se registra sin impedir el acceso; se volverá a intentar en el siguiente inicio de sesión. No guardes credenciales SMTP en el repositorio.
+
 ## CI/CD y despliegue en Ubuntu con Cloudflare Tunnel
 
 El workflow `.github/workflows/ci-cd.yml` se ejecuta en Pull Requests y al subir cambios a `main`. Comprueba lint y compilación del frontend, sintaxis del backend, configuración Compose de producción y construcción de las imágenes. El paso de despliegue del workflow usa un runner autohospedado y permanece desactivado por defecto; no es necesario para desplegar manualmente en la VM.
@@ -279,6 +284,12 @@ INITIAL_ADMIN_EMAIL=admin@netinventory.org
 INITIAL_ADMIN_PASSWORD=PEGAR_UN_SECRETO_HEX_DE_64_CARACTERES
 FRONTEND_PORT=8080
 MONITORING_INTERVAL_SECONDS=60
+SMTP_HOST=smtp.proveedor.example
+SMTP_PORT=587
+SMTP_USERNAME=USUARIO_SMTP
+SMTP_PASSWORD=CONTRASENA_SMTP
+SMTP_FROM_EMAIL="NetInventory Web <no-reply@netinventory.org>"
+SMTP_STARTTLS=true
 ```
 
 Genera cada valor privado por separado con `openssl rand -hex 32`; usa el mismo valor para `POSTGRES_PASSWORD` y en `DATABASE_URL`. La contraseña hexadecimal de 64 caracteres sirve como contraseña inicial del administrador y obliga a cambiarla al primer inicio de sesión. Guarda esa contraseña fuera de la VM para poder iniciar sesión. Protege el archivo y valida Compose antes de levantar servicios:

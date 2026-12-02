@@ -75,6 +75,7 @@ async def create_user(
         correo=body.correo.lower(),
         hash_clave=pwd_context.hash(body.password),
         debe_cambiar_clave=True,
+        welcome_email_sent=False,
         activo=True,
     )
     db.add(user)
