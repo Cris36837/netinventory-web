@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, JsonValue, field_va
 
 
 DeviceState = Literal["activo", "mantenimiento", "inactivo"]
+RackPosition = Literal["frontal", "trasero"]
 
 
 def validate_password_bytes(value: str) -> str:
@@ -71,6 +72,7 @@ class DeviceCreate(BaseModel):
     ip_gestion: str | None = Field(default=None, max_length=45)
     mac_address: str | None = Field(default=None, max_length=17)
     ru_inicio: int | None = Field(default=None, ge=1, le=100)
+    posicion_rack: RackPosition = "frontal"
     estado_operativo: DeviceState = "activo"
 
     @field_validator("ip_gestion")
@@ -103,6 +105,7 @@ class DeviceUpdate(BaseModel):
     ip_gestion: str | None = Field(default=None, max_length=45)
     mac_address: str | None = Field(default=None, max_length=17)
     ru_inicio: int | None = Field(default=None, ge=1, le=100)
+    posicion_rack: RackPosition | None = None
     estado_operativo: DeviceState | None = None
 
     @field_validator("ip_gestion")
@@ -122,6 +125,8 @@ class DeviceUpdate(BaseModel):
 
 
 class DeviceTypeResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id_tipo: int
     categoria: str
     fabricante: str
@@ -135,6 +140,7 @@ class DeviceResponse(BaseModel):
     categoria: str
     fabricante: str
     modelo: str
+    altura_ru: int | None
     id_rack: int | None
     nombre_host: str
     fqdn: str | None
@@ -142,7 +148,40 @@ class DeviceResponse(BaseModel):
     ip_gestion: str | None
     mac_address: str | None
     ru_inicio: int | None
+    posicion_rack: RackPosition
     estado_operativo: str
+
+
+class DeviceTypeUpdate(BaseModel):
+    altura_ru: int = Field(ge=1, le=100)
+
+
+class RackCreate(BaseModel):
+    identificador: str = Field(min_length=1, max_length=80)
+    unidades_ru: int = Field(ge=1, le=100)
+    nombre_centro_datos: str = Field(min_length=1, max_length=120)
+    codigo_sala: str = Field(min_length=1, max_length=80)
+    numero_fila: str | None = Field(default=None, max_length=40)
+    potencia_max_watt: int | None = Field(default=None, ge=1)
+
+    @field_validator("identificador", "nombre_centro_datos", "codigo_sala")
+    @classmethod
+    def normalize_required_text(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Este campo no puede estar vacío")
+        return normalized
+
+
+class RackResponse(BaseModel):
+    id_rack: int
+    identificador: str
+    unidades_ru: int | None
+    numero_fila: str | None
+    potencia_max_watt: int | None
+    id_ubicacion: int
+    nombre_centro_datos: str
+    codigo_sala: str
 
 
 class SubnetCreate(BaseModel):

@@ -10,8 +10,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from ..database import get_db
-from ..models import BastidorRack, DireccionIP, Dispositivo, TipoDispositivo, Usuario
-from ..schemas import DeviceCreate, DeviceResponse, DeviceTypeResponse, DeviceUpdate
+from ..models import BastidorRack, DireccionIP, Dispositivo, TipoDispositivo, Ubicacion, Usuario
+from ..schemas import (
+    DeviceCreate,
+    DeviceResponse,
+    DeviceTypeResponse,
+    DeviceTypeUpdate,
+    DeviceUpdate,
+    RackCreate,
+    RackResponse,
+)
 from .audit import record_audit
 from .auth import get_current_user, require_roles
 
@@ -27,6 +35,7 @@ DEVICE_IMPORT_FIELDS = {
     "ip_gestion",
     "mac_address",
     "ru_inicio",
+    "posicion_rack",
     "estado_operativo",
 }
 DEVICE_IMPORT_REQUIRED_FIELDS = {"id_tipo", "nombre_host"}
@@ -120,12 +129,38 @@ def parse_device_csv(content: bytes) -> tuple[list[dict], list[dict]]:
     return parsed_rows, invalid_rows
 
 
-async def analyze_device_csv(db: AsyncSession, content: bytes) -> dict:
+async def analyze_device_csv(
+    db: AsyncSession,
+    content: bytes,
+    lock_racks: bool = False,
+) -> dict:
     parsed_rows, invalid_rows = parse_device_csv(content)
-    type_result = await db.execute(select(TipoDispositivo.id_tipo))
-    rack_result = await db.execute(select(BastidorRack.id_rack))
-    valid_type_ids = set(type_result.scalars())
-    valid_rack_ids = set(rack_result.scalars())
+    type_result = await db.execute(select(TipoDispositivo))
+    rack_query = select(BastidorRack).order_by(BastidorRack.id_rack)
+    if lock_racks:
+        rack_query = rack_query.with_for_update()
+    rack_result = await db.execute(rack_query)
+    device_types = {item.id_tipo: item for item in type_result.scalars()}
+    racks = {item.id_rack: item for item in rack_result.scalars()}
+    occupied_slots: dict[tuple[int, str], list[tuple[int, int]]] = {}
+    mounted_result = await db.execute(
+        select(Dispositivo).options(selectinload(Dispositivo.tipo))
+        .where(Dispositivo.id_rack.is_not(None))
+    )
+    for mounted in mounted_result.scalars():
+        rack = racks.get(mounted.id_rack)
+        if rack is None:
+            continue
+        if mounted.ru_inicio is None or not mounted.tipo.altura_ru:
+            interval = (1, rack.unidades_ru or 100)
+        else:
+            interval = (
+                mounted.ru_inicio - mounted.tipo.altura_ru + 1,
+                mounted.ru_inicio,
+            )
+        occupied_slots.setdefault(
+            (mounted.id_rack, mounted.posicion_rack or "frontal"), []
+        ).append(interval)
 
     existing_result = await db.execute(
         select(
@@ -153,10 +188,29 @@ async def analyze_device_csv(db: AsyncSession, content: bytes) -> dict:
     for row in parsed_rows:
         device = row["device"]
         missing_references = []
-        if device["id_tipo"] not in valid_type_ids:
+        device_type = device_types.get(device["id_tipo"])
+        if device_type is None:
             missing_references.append("id_tipo no existe")
-        if device["id_rack"] is not None and device["id_rack"] not in valid_rack_ids:
+        rack = racks.get(device["id_rack"])
+        if device["id_rack"] is not None and rack is None:
             missing_references.append("id_rack no existe")
+        if device["id_rack"] is None and device["ru_inicio"] is not None:
+            missing_references.append("ru_inicio requiere un rack asignado")
+        if rack is not None and device_type is not None:
+            height = device_type.altura_ru
+            start = device["ru_inicio"]
+            if not height:
+                missing_references.append("el tipo de dispositivo no tiene altura RU configurada")
+            elif start is None:
+                missing_references.append("ru_inicio es obligatorio al asignar un rack")
+            elif start > (rack.unidades_ru or 0) or start - height + 1 < 1:
+                missing_references.append("el activo excede la capacidad del rack")
+            else:
+                bottom = start - height + 1
+                position = device["posicion_rack"]
+                occupied = occupied_slots.setdefault((rack.id_rack, position), [])
+                if any(bottom <= mounted_end and start >= mounted_start for mounted_start, mounted_end in occupied):
+                    missing_references.append("el espacio del rack ya está ocupado")
         if device["ip_gestion"] in reserved_ips:
             missing_references.append("ip_gestion está reservada en IPAM")
         if missing_references:
@@ -184,6 +238,11 @@ async def analyze_device_csv(db: AsyncSession, content: bytes) -> dict:
         for field in DEVICE_IMPORT_UNIQUE_FIELDS:
             if device[field] is not None:
                 unique_values[field].add(device[field])
+        if rack is not None and device_type and device["ru_inicio"] is not None:
+            start = device["ru_inicio"]
+            occupied_slots[(rack.id_rack, device["posicion_rack"])].append(
+                (start - device_type.altura_ru + 1, start)
+            )
         valid_rows.append(row)
 
     issues = invalid_rows + duplicate_rows
@@ -229,6 +288,7 @@ def serialize_device(device: Dispositivo) -> DeviceResponse:
         categoria=device.tipo.categoria,
         fabricante=device.tipo.fabricante,
         modelo=device.tipo.modelo,
+        altura_ru=device.tipo.altura_ru,
         id_rack=device.id_rack,
         nombre_host=device.nombre_host,
         fqdn=device.fqdn,
@@ -236,6 +296,7 @@ def serialize_device(device: Dispositivo) -> DeviceResponse:
         ip_gestion=device.ip_gestion,
         mac_address=device.mac_address,
         ru_inicio=device.ru_inicio,
+        posicion_rack=device.posicion_rack or "frontal",
         estado_operativo=device.estado_operativo,
     )
 
@@ -251,6 +312,77 @@ async def ensure_references(
         raise HTTPException(status_code=422, detail="El rack seleccionado no existe")
 
 
+async def validate_device_placement(
+    db: AsyncSession,
+    id_tipo: int,
+    id_rack: int | None,
+    ru_inicio: int | None,
+    posicion_rack: str,
+    device_id: int | None = None,
+) -> None:
+    if id_rack is None:
+        if ru_inicio is not None:
+            raise HTTPException(status_code=422, detail="RU inicial requiere un rack asignado")
+        return
+    if ru_inicio is None:
+        raise HTTPException(status_code=422, detail="Indica la RU inicial para montar el activo")
+
+    rack_result = await db.execute(
+        select(BastidorRack)
+        .where(BastidorRack.id_rack == id_rack)
+        .with_for_update()
+    )
+    rack = rack_result.scalar_one_or_none()
+    if rack is None:
+        raise HTTPException(status_code=422, detail="El rack seleccionado no existe")
+    device_type = await db.get(TipoDispositivo, id_tipo)
+    if device_type is None:
+        raise HTTPException(status_code=422, detail="El tipo de dispositivo no existe")
+    if not device_type.altura_ru:
+        raise HTTPException(
+            status_code=422,
+            detail="Configura la altura RU del tipo antes de montarlo en un rack",
+        )
+    if (
+        not rack.unidades_ru
+        or ru_inicio > rack.unidades_ru
+        or ru_inicio - device_type.altura_ru + 1 < 1
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=f"El activo no cabe en el rack de {rack.unidades_ru or 0} RU",
+        )
+
+    result = await db.execute(
+        select(Dispositivo)
+        .options(selectinload(Dispositivo.tipo))
+        .where(
+            Dispositivo.id_rack == id_rack,
+            Dispositivo.posicion_rack == posicion_rack,
+            Dispositivo.id_dispositivo != (device_id or -1),
+        )
+    )
+    bottom = ru_inicio - device_type.altura_ru + 1
+    for mounted in result.scalars():
+        if mounted.ru_inicio is None or not mounted.tipo.altura_ru:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"El rack contiene un activo en posición {posicion_rack} "
+                    "sin dimensiones RU configuradas"
+                ),
+            )
+        mounted_bottom = mounted.ru_inicio - mounted.tipo.altura_ru + 1
+        if bottom <= mounted.ru_inicio and ru_inicio >= mounted_bottom:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"El espacio RU {bottom}-{ru_inicio} ya está ocupado "
+                    f"en {posicion_rack}"
+                ),
+            )
+
+
 @router.get("/device-types", response_model=list[DeviceTypeResponse])
 async def list_device_types(
     _: Annotated[Usuario, Depends(get_current_user)],
@@ -262,18 +394,140 @@ async def list_device_types(
     return result.scalars().all()
 
 
-@router.get("/racks")
+@router.patch("/device-types/{type_id}", response_model=DeviceTypeResponse)
+async def update_device_type(
+    type_id: int,
+    body: DeviceTypeUpdate,
+    request: Request,
+    user: Annotated[Usuario, Depends(editor_required)],
+    db: AsyncSession = Depends(get_db),
+):
+    device_type = await db.get(TipoDispositivo, type_id)
+    if device_type is None:
+        raise HTTPException(status_code=404, detail="Tipo de dispositivo no encontrado")
+
+    device_type.altura_ru = body.altura_ru
+    mounted_result = await db.execute(
+        select(Dispositivo).options(selectinload(Dispositivo.tipo))
+        .where(Dispositivo.id_tipo == type_id, Dispositivo.id_rack.is_not(None))
+    )
+    try:
+        for device in mounted_result.scalars():
+            await validate_device_placement(
+                db,
+                device.id_tipo,
+                device.id_rack,
+                device.ru_inicio,
+                device.posicion_rack or "frontal",
+                device.id_dispositivo,
+            )
+        await record_audit(
+            db, user, "device_type.updated",
+            f"Altura RU de '{device_type.categoria} {device_type.modelo}' "
+            f"actualizada a {body.altura_ru} RU",
+            request,
+        )
+        await db.commit()
+    except HTTPException:
+        await db.rollback()
+        raise
+
+    return DeviceTypeResponse(
+        id_tipo=device_type.id_tipo,
+        categoria=device_type.categoria,
+        fabricante=device_type.fabricante,
+        modelo=device_type.modelo,
+        altura_ru=device_type.altura_ru,
+    )
+
+
+@router.get("/racks", response_model=list[RackResponse])
 async def list_racks(
     _: Annotated[Usuario, Depends(get_current_user)],
     db: AsyncSession = Depends(get_db),
 ):
     result = await db.execute(
-        select(BastidorRack).order_by(BastidorRack.identificador)
+        select(BastidorRack).options(selectinload(BastidorRack.ubicacion))
+        .order_by(BastidorRack.identificador)
     )
     return [
-        {"id_rack": rack.id_rack, "identificador": rack.identificador}
+        RackResponse(
+            id_rack=rack.id_rack,
+            identificador=rack.identificador,
+            unidades_ru=rack.unidades_ru,
+            numero_fila=rack.numero_fila,
+            potencia_max_watt=rack.potencia_max_watt,
+            id_ubicacion=rack.id_ubicacion,
+            nombre_centro_datos=rack.ubicacion.nombre_centro_datos,
+            codigo_sala=rack.ubicacion.codigo_sala,
+        )
         for rack in result.scalars()
     ]
+
+
+@router.post("/racks", response_model=RackResponse, status_code=status.HTTP_201_CREATED)
+async def create_rack(
+    body: RackCreate,
+    request: Request,
+    user: Annotated[Usuario, Depends(editor_required)],
+    db: AsyncSession = Depends(get_db),
+):
+    location_result = await db.execute(
+        select(Ubicacion).where(
+            Ubicacion.nombre_centro_datos == body.nombre_centro_datos,
+            Ubicacion.codigo_sala == body.codigo_sala,
+        )
+    )
+    location = location_result.scalars().first()
+    if location is None:
+        location = Ubicacion(
+            nombre_centro_datos=body.nombre_centro_datos,
+            codigo_sala=body.codigo_sala,
+        )
+        db.add(location)
+        await db.flush()
+
+    existing_rack = await db.scalar(
+        select(BastidorRack.id_rack).where(
+            BastidorRack.id_ubicacion == location.id_ubicacion,
+            BastidorRack.identificador == body.identificador,
+        )
+    )
+    if existing_rack is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Ya existe un rack con ese identificador en la ubicación seleccionada",
+        )
+    rack = BastidorRack(
+        id_ubicacion=location.id_ubicacion,
+        identificador=body.identificador,
+        unidades_ru=body.unidades_ru,
+        potencia_max_watt=body.potencia_max_watt,
+        numero_fila=body.numero_fila,
+    )
+    db.add(rack)
+    try:
+        await db.flush()
+        await record_audit(
+            db, user, "rack.created",
+            f"Rack '{rack.identificador}' creado con {rack.unidades_ru} RU",
+            request,
+        )
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="No se pudo crear el rack") from exc
+
+    return RackResponse(
+        id_rack=rack.id_rack,
+        identificador=rack.identificador,
+        unidades_ru=rack.unidades_ru,
+        numero_fila=rack.numero_fila,
+        potencia_max_watt=rack.potencia_max_watt,
+        id_ubicacion=location.id_ubicacion,
+        nombre_centro_datos=location.nombre_centro_datos,
+        codigo_sala=location.codigo_sala,
+    )
 
 
 @router.get("/devices", response_model=list[DeviceResponse])
@@ -317,7 +571,7 @@ async def import_devices(
     if not file.filename or not file.filename.lower().endswith(".csv"):
         raise HTTPException(status_code=422, detail="Selecciona un archivo con extensión .csv")
     content = await file.read(MAX_DEVICE_IMPORT_BYTES + 1)
-    analysis = await analyze_device_csv(db, content)
+    analysis = await analyze_device_csv(db, content, lock_racks=True)
     devices_to_create = [Dispositivo(**row["device"]) for row in analysis["valid_rows"]]
     if devices_to_create:
         db.add_all(devices_to_create)
@@ -354,6 +608,9 @@ async def create_device(
     db: AsyncSession = Depends(get_db),
 ):
     await ensure_references(db, body.id_tipo, body.id_rack)
+    await validate_device_placement(
+        db, body.id_tipo, body.id_rack, body.ru_inicio, body.posicion_rack,
+    )
     if body.ip_gestion:
         reserved = await db.scalar(
             select(DireccionIP.id_ip).where(
@@ -428,6 +685,27 @@ async def update_device(
         db,
         changes.get("id_tipo", device.id_tipo),
         changes.get("id_rack", device.id_rack),
+    )
+    if changes.get("id_rack", device.id_rack) is None:
+        if "id_rack" in changes and "ru_inicio" not in changes:
+            changes["ru_inicio"] = None
+    placement = {
+        "id_tipo": changes.get("id_tipo", device.id_tipo),
+        "id_rack": changes.get("id_rack", device.id_rack),
+        "ru_inicio": changes.get("ru_inicio", device.ru_inicio),
+        "posicion_rack": changes.get(
+            "posicion_rack", device.posicion_rack or "frontal"
+        ),
+    }
+    if placement["posicion_rack"] is None:
+        raise HTTPException(status_code=422, detail="La posición del rack no puede ser nula")
+    await validate_device_placement(
+        db,
+        placement["id_tipo"],
+        placement["id_rack"],
+        placement["ru_inicio"],
+        placement["posicion_rack"],
+        device.id_dispositivo,
     )
     ip_gestion = changes.get("ip_gestion", device.ip_gestion)
     if ip_gestion:

@@ -1,225 +1,321 @@
 import { useState } from 'react';
+import { formatApiError } from '../utils/errors';
 
-const RackElevationPanel = () => {
-  const rackSize = 42;
-  const [mountedAssets, setMountedAssets] = useState([
-    { id: 1, name: 'Core-Switch-01', ru: 40, height: 2, type: 'Switch', position: 'front' },
-    { id: 2, name: 'Server-Web-01', ru: 25, height: 4, type: 'Servidor', position: 'front' },
-    { id: 3, name: 'Storage-NAS', ru: 10, height: 4, type: 'Storage', position: 'rear' }
-  ]);
+const emptyRack = {
+  identificador: '',
+  unidades_ru: '42',
+  nombre_centro_datos: '',
+  codigo_sala: '',
+  numero_fila: '',
+  potencia_max_watt: '',
+};
 
-  const [selectedRu, setSelectedRu] = useState(null);
-  const [newAsset, setNewAsset] = useState({ name: '', height: 1, type: 'Servidor', position: 'front' });
+const emptyMount = { id_dispositivo: '', ru_inicio: '', posicion_rack: 'frontal' };
 
-  // Calcular ocupación (HU-17)
-  const totalOccupiedRu = mountedAssets.reduce((acc, asset) => acc + asset.height, 0);
-  const occupancyPercentage = ((totalOccupiedRu / rackSize) * 100).toFixed(1);
-  const availableRu = rackSize - totalOccupiedRu;
+export default function RackElevationPanel({
+  apiRequest,
+  racks,
+  devices,
+  deviceTypes,
+  user,
+  onChanged,
+}) {
+  const canEdit = ['Admin', 'Técnico'].includes(user?.rol);
+  const [rackForm, setRackForm] = useState(emptyRack);
+  const [mountForm, setMountForm] = useState(emptyMount);
+  const [selectedRackId, setSelectedRackId] = useState('');
+  const [selectedFace, setSelectedFace] = useState('frontal');
+  const [typeHeights, setTypeHeights] = useState(() => Object.fromEntries(deviceTypes.map((type) => [
+    type.id_tipo,
+    type.altura_ru ? String(type.altura_ru) : '',
+  ])));
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [working, setWorking] = useState(false);
 
-  // Manejar montaje de activo (HU-16)
-  const handleMountAsset = (e) => {
-    e.preventDefault();
-    if (!selectedRu || !newAsset.name) return;
+  const activeRackId = racks.some((rack) => String(rack.id_rack) === selectedRackId)
+    ? selectedRackId
+    : String(racks[0]?.id_rack || '');
+  const selectedRack = racks.find((rack) => String(rack.id_rack) === activeRackId);
+  const rackDevices = devices.filter((device) => device.id_rack === selectedRack?.id_rack);
+  const unresolvedRackDevices = rackDevices.filter(
+    (device) => !device.ru_inicio || !device.altura_ru,
+  );
+  const unmountedDevices = devices.filter((device) => !device.id_rack);
+  const occupiedSlots = rackDevices.filter((device) => device.posicion_rack === selectedFace);
+  const faceOccupied = (face) => rackDevices
+    .filter((device) => device.posicion_rack === face)
+    .reduce((sum, device) => sum + (device.altura_ru || 0), 0);
 
-    // Verificar si el espacio está libre
-    const conflict = mountedAssets.some(
-      asset => selectedRu <= asset.ru && selectedRu > asset.ru - asset.height
-    );
-
-    if (conflict) {
-      alert('Error: El espacio seleccionado ya se encuentra ocupado.');
-      return;
+  const createRack = async (event) => {
+    event.preventDefault();
+    setWorking(true);
+    setError('');
+    setNotice('');
+    try {
+      const rack = await apiRequest('/api/v1/racks', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...rackForm,
+          unidades_ru: Number(rackForm.unidades_ru),
+          potencia_max_watt: rackForm.potencia_max_watt
+            ? Number(rackForm.potencia_max_watt)
+            : null,
+          numero_fila: rackForm.numero_fila.trim() || null,
+        }),
+      });
+      setRackForm(emptyRack);
+      setSelectedRackId(String(rack.id_rack));
+      await onChanged();
+      setNotice(`Rack ${rack.identificador} creado.`);
+    } catch (requestError) {
+      setError(formatApiError(requestError));
+    } finally {
+      setWorking(false);
     }
-
-    const assetToAdd = {
-      id: Date.now(),
-      name: newAsset.name,
-      ru: selectedRu,
-      height: parseInt(newAsset.height),
-      type: newAsset.type,
-      position: newAsset.position
-    };
-
-    setMountedAssets([...mountedAssets, assetToAdd]);
-    setNewAsset({ name: '', height: 1, type: 'Servidor', position: 'front' });
-    setSelectedRu(null);
   };
 
-  const handleRemoveAsset = (id) => {
-    setMountedAssets(mountedAssets.filter(asset => asset.id !== id));
+  const mountDevice = async (event) => {
+    event.preventDefault();
+    const device = unmountedDevices.find(
+      (item) => String(item.id_dispositivo) === mountForm.id_dispositivo,
+    );
+    if (!device || !selectedRack || !mountForm.ru_inicio) return;
+    setWorking(true);
+    setError('');
+    setNotice('');
+    try {
+      await apiRequest(`/api/v1/devices/${device.id_dispositivo}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          id_rack: selectedRack.id_rack,
+          ru_inicio: Number(mountForm.ru_inicio),
+          posicion_rack: mountForm.posicion_rack,
+        }),
+      });
+      setMountForm(emptyMount);
+      await onChanged();
+      setNotice(`${device.nombre_host} montado en ${selectedRack.identificador}.`);
+    } catch (requestError) {
+      setError(formatApiError(requestError));
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const unmountDevice = async (device) => {
+    setWorking(true);
+    setError('');
+    setNotice('');
+    try {
+      await apiRequest(`/api/v1/devices/${device.id_dispositivo}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ id_rack: null, ru_inicio: null }),
+      });
+      await onChanged();
+      setNotice(`${device.nombre_host} retirado del rack.`);
+    } catch (requestError) {
+      setError(formatApiError(requestError));
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const saveTypeHeight = async (type) => {
+    const height = Number(typeHeights[type.id_tipo]);
+    if (!Number.isInteger(height) || height < 1 || height > 100) {
+      setError('La altura del equipo debe estar entre 1 y 100 RU.');
+      return;
+    }
+    setWorking(true);
+    setError('');
+    setNotice('');
+    try {
+      await apiRequest(`/api/v1/device-types/${type.id_tipo}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ altura_ru: height }),
+      });
+      await onChanged();
+      setNotice(`Dimensión física guardada para ${type.categoria} ${type.modelo}.`);
+    } catch (requestError) {
+      setError(formatApiError(requestError));
+    } finally {
+      setWorking(false);
+    }
   };
 
   return (
-    <div className="p-6 bg-slate-900 text-slate-100 min-h-screen">
-      <div className="max-w-6xl mx-auto">
-        <header className="mb-8">
-          <h1 className="text-2xl font-bold text-cyan-400">NETINVENTORY / SPRINT 8</h1>
-          <h2 className="text-3xl font-extrabold mt-1">Rack Elevation & Maquetación Física</h2>
-          <p className="text-slate-400 mt-2">Gestión de gabinetes, montaje de activos por RU y control de ocupación física.</p>
-        </header>
+    <div className="rack-panel">
+      {error ? <div className="error-box page-message" role="alert">{error}</div> : null}
+      {notice ? <div className="success-box page-message" role="status">{notice}</div> : null}
 
-        {/* Panel de Estadísticas / Ocupación (HU-17) */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
-          <div className="bg-slate-800 p-4 rounded-xl border border-slate-700 shadow">
-            <span className="text-slate-400 text-sm">Capacidad del Rack</span>
-            <p className="text-2xl font-bold mt-1">{rackSize} RU</p>
-          </div>
-          <div className="bg-slate-800 p-4 rounded-xl border border-slate-700 shadow">
-            <span className="text-slate-400 text-sm">Espacio Ocupado</span>
-            <p className="text-2xl font-bold text-amber-400 mt-1">{totalOccupiedRu} RU ({occupancyPercentage}%)</p>
-          </div>
-          <div className="bg-slate-800 p-4 rounded-xl border border-slate-700 shadow">
-            <span className="text-slate-400 text-sm">Espacio Disponible</span>
-            <p className="text-2xl font-bold text-emerald-400 mt-1">{availableRu} RU</p>
-          </div>
-        </div>
+      {canEdit ? (
+        <section className="panel">
+          <h2>Crear gabinete / rack</h2>
+          <p className="muted">Define la ubicación y capacidad física del gabinete en unidades RU.</p>
+          <form className="data-form" onSubmit={createRack}>
+            <label>Identificador<input required maxLength="80" value={rackForm.identificador} onChange={(event) => setRackForm({ ...rackForm, identificador: event.target.value })} placeholder="Rack-A1" /></label>
+            <label>Capacidad (RU)<input required type="number" min="1" max="100" value={rackForm.unidades_ru} onChange={(event) => setRackForm({ ...rackForm, unidades_ru: event.target.value })} /></label>
+            <label>Centro de datos<input required maxLength="120" value={rackForm.nombre_centro_datos} onChange={(event) => setRackForm({ ...rackForm, nombre_centro_datos: event.target.value })} /></label>
+            <label>Sala<input required maxLength="80" value={rackForm.codigo_sala} onChange={(event) => setRackForm({ ...rackForm, codigo_sala: event.target.value })} /></label>
+            <label>Fila (opcional)<input maxLength="40" value={rackForm.numero_fila} onChange={(event) => setRackForm({ ...rackForm, numero_fila: event.target.value })} /></label>
+            <label>Potencia máxima (W)<input type="number" min="1" value={rackForm.potencia_max_watt} onChange={(event) => setRackForm({ ...rackForm, potencia_max_watt: event.target.value })} /></label>
+            <div className="form-actions"><button type="submit" disabled={working}>{working ? 'Creando…' : 'Crear rack'}</button></div>
+          </form>
+        </section>
+      ) : null}
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          {/* Visualización Gráfica del Rack (HU-16 / HU-17) */}
-          <div className="lg:col-span-2 bg-slate-800 p-6 rounded-xl border border-slate-700 flex flex-col items-center">
-            <div className="w-full flex justify-between items-center mb-4">
-              <h3 className="text-lg font-semibold">Gabinete Principal (Rack-A1)</h3>
-              <span className="text-xs bg-cyan-900 text-cyan-300 px-2.5 py-1 rounded-full font-medium">Vista Interactiva</span>
-            </div>
+      {!racks.length ? (
+        <section className="panel"><p className="muted">No hay racks registrados.</p></section>
+      ) : (
+        <>
+          <section className="panel rack-controls">
+            <label>
+              Rack
+              <select value={activeRackId} onChange={(event) => setSelectedRackId(event.target.value)}>
+                {racks.map((rack) => (
+                  <option key={rack.id_rack} value={rack.id_rack}>
+                    {rack.identificador} — {rack.nombre_centro_datos}, {rack.codigo_sala}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {selectedRack ? (
+              <div className="rack-capacity-summary">
+                <strong>{selectedRack.unidades_ru} RU</strong>
+                <span>Frontal: {faceOccupied('frontal')} / {selectedRack.unidades_ru} RU ocupadas</span>
+                <span>Trasero: {faceOccupied('trasero')} / {selectedRack.unidades_ru} RU ocupadas</span>
+              </div>
+            ) : null}
+          </section>
 
-            <div className="w-full max-w-md bg-slate-950 border-4 border-slate-700 rounded-lg p-2 overflow-y-auto max-h-[600px]">
-              {Array.from({ length: rackSize }, (_, index) => {
-                const currentRu = rackSize - index;
-                
-                // Buscar si hay un activo en esta RU
-                const assetInRu = mountedAssets.find(
-                  asset => currentRu <= asset.ru && currentRu > asset.ru - asset.height
-                );
-
-                // Si es la base superior del activo, mostramos su tarjeta
-                const isAssetStart = assetInRu && assetInRu.ru === currentRu;
-
-                return (
-                  <div 
-                    key={currentRu}
-                    onClick={() => !assetInRu && setSelectedRu(currentRu)}
-                    className={`flex items-center text-xs h-8 border-b border-slate-800 px-2 transition-all ${
-                      assetInRu 
-                        ? 'bg-cyan-900/60 border-cyan-700 text-cyan-200 cursor-pointer' 
-                        : selectedRu === currentRu 
-                        ? 'bg-amber-500/30 border-amber-500 cursor-pointer' 
-                        : 'hover:bg-slate-900 text-slate-500 cursor-pointer'
-                    }`}
-                  >
-                    <span className="w-8 font-mono text-right pr-3 text-slate-400">{currentRu}</span>
-                    <div className="flex-1 truncate font-medium">
-                      {isAssetStart ? (
-                        <div className="flex justify-between items-center">
-                          <span>🚀 {assetInRu.name} <span className="text-[10px] opacity-75">({assetInRu.type} - {assetInRu.height}U - {assetInRu.position})</span></span>
-                          <button 
-                            onClick={(e) => { e.stopPropagation(); handleRemoveAsset(assetInRu.id); }}
-                            className="text-red-400 hover:text-red-300 px-1 font-bold"
-                          >
-                            ×
-                          </button>
-                        </div>
-                      ) : assetInRu ? (
-                        <span className="opacity-40">| (Ocupado por {assetInRu.name})</span>
-                      ) : (
-                        <span className="text-slate-600 italic">Libre (Clic para montar)</span>
-                      )}
+          <div className="rack-layout">
+            <section className="panel rack-elevation">
+              <div className="panel-heading">
+                <div>
+                  <h2>{selectedRack?.identificador}</h2>
+                  <p className="muted">{selectedRack?.numero_fila ? `Fila ${selectedRack.numero_fila} · ` : ''}{selectedRack?.nombre_centro_datos} / {selectedRack?.codigo_sala}</p>
+                </div>
+                <label className="rack-face-select">
+                  Vista
+                  <select value={selectedFace} onChange={(event) => setSelectedFace(event.target.value)}>
+                    <option value="frontal">Frontal</option>
+                    <option value="trasero">Trasera</option>
+                  </select>
+                </label>
+              </div>
+              <div className="rack-slots">
+                {Array.from({ length: selectedRack?.unidades_ru || 0 }, (_, index) => {
+                  const ru = (selectedRack?.unidades_ru || 0) - index;
+                  const asset = occupiedSlots.find(
+                    (device) => device.ru_inicio >= ru
+                      && ru > device.ru_inicio - (device.altura_ru || 0),
+                  );
+                  const assetLabel = asset && ru === asset.ru_inicio;
+                  return (
+                    <div className="rack-slot-row" key={ru}>
+                      <button
+                        type="button"
+                        disabled={!canEdit || Boolean(asset)}
+                        onClick={() => setMountForm({
+                          ...mountForm,
+                          ru_inicio: String(ru),
+                          posicion_rack: selectedFace,
+                        })}
+                        className={`rack-slot ${asset ? 'occupied' : ''} ${mountForm.ru_inicio === String(ru) && mountForm.posicion_rack === selectedFace ? 'selected' : ''}`}
+                        aria-label={asset ? `RU ${ru}, ocupado por ${asset.nombre_host}` : `Seleccionar RU ${ru}`}
+                      >
+                        <span className="rack-slot-number">RU {ru}</span>
+                        <span className="rack-slot-content">
+                          {assetLabel ? `${asset.nombre_host} · ${asset.categoria} · ${asset.altura_ru} RU` : asset ? 'Ocupado' : 'Libre'}
+                        </span>
+                      </button>
+                      {assetLabel && canEdit ? (
+                        <button
+                          type="button"
+                          className="rack-unmount"
+                          aria-label={`Retirar ${asset.nombre_host}`}
+                          onClick={() => unmountDevice(asset)}
+                          disabled={working}
+                        >×</button>
+                      ) : null}
                     </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+              {!rackDevices.length ? <p className="muted">Este rack aún no tiene activos montados.</p> : null}
+              {unresolvedRackDevices.length ? (
+                <div className="import-warning" role="alert">
+                  <strong>Hay activos con datos físicos incompletos</strong>
+                  {unresolvedRackDevices.map((device) => (
+                    <span key={device.id_dispositivo}>
+                      {device.nombre_host}: completa RU y dimensión del tipo o retíralo del rack.
+                      {canEdit ? (
+                        <button type="button" className="small-button" disabled={working} onClick={() => unmountDevice(device)}>
+                          Retirar del rack
+                        </button>
+                      ) : null}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+            </section>
+
+            {canEdit ? (
+              <section className="panel">
+                <h2>Montar un activo</h2>
+                <p className="muted">Solo se pueden montar activos con altura RU configurada y espacio libre.</p>
+                <form className="rack-mount-form" onSubmit={mountDevice}>
+                  <label>
+                    Activo sin rack
+                    <select required value={mountForm.id_dispositivo} onChange={(event) => setMountForm({ ...mountForm, id_dispositivo: event.target.value })}>
+                      <option value="">Selecciona un activo</option>
+                      {unmountedDevices.map((device) => (
+                        <option key={device.id_dispositivo} value={device.id_dispositivo} disabled={!device.altura_ru}>
+                          {device.nombre_host} · {device.categoria} · {device.altura_ru ? `${device.altura_ru} RU` : 'dimensión sin configurar'}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>RU inicial (superior)<input required type="number" min="1" max={selectedRack?.unidades_ru || 100} value={mountForm.ru_inicio} onChange={(event) => setMountForm({ ...mountForm, ru_inicio: event.target.value })} /></label>
+                  <label>
+                    Posición
+                    <select value={mountForm.posicion_rack} onChange={(event) => setMountForm({ ...mountForm, posicion_rack: event.target.value })}>
+                      <option value="frontal">Frontal</option>
+                      <option value="trasero">Trasera</option>
+                    </select>
+                  </label>
+                  <button type="submit" disabled={working || !unmountedDevices.some((device) => String(device.id_dispositivo) === mountForm.id_dispositivo && device.altura_ru)}>
+                    {working ? 'Procesando…' : 'Montar activo'}
+                  </button>
+                </form>
+              </section>
+            ) : null}
           </div>
+        </>
+      )}
 
-          {/* Formulario de Montaje de Activos (HU-16) */}
-          <div className="bg-slate-800 p-6 rounded-xl border border-slate-700 flex flex-col justify-between">
-            <div>
-              <h3 className="text-lg font-semibold mb-4">Montaje de Activo (HU-16)</h3>
-              
-              {selectedRu ? (
-                <div className="bg-cyan-950/50 border border-cyan-800 p-3 rounded-lg mb-4 text-sm text-cyan-300">
-                  RU seleccionada: <strong className="text-white">#{selectedRu}</strong>
-                </div>
-              ) : (
-                <div className="bg-slate-900 border border-slate-700 p-3 rounded-lg mb-4 text-sm text-slate-400">
-                  Haz clic en cualquier slot libre de la columna del rack para iniciar el montaje.
-                </div>
-              )}
-
-              <form onSubmit={handleMountAsset} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Nombre del Activo</label>
-                  <input 
-                    type="text" 
-                    value={newAsset.name}
-                    onChange={(e) => setNewAsset({...newAsset, name: e.target.value})}
-                    placeholder="Ej. Router-Core-02"
-                    className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-sm text-white focus:outline-none focus:border-cyan-500"
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Altura (Unidades de Rack - RU)</label>
-                  <input 
-                    type="number" 
-                    min="1" 
-                    max="10"
-                    value={newAsset.height}
-                    onChange={(e) => setNewAsset({...newAsset, height: e.target.value})}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-sm text-white focus:outline-none focus:border-cyan-500"
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Tipo de Dispositivo</label>
-                  <select 
-                    value={newAsset.type}
-                    onChange={(e) => setNewAsset({...newAsset, type: e.target.value})}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-sm text-white focus:outline-none focus:border-cyan-500"
-                  >
-                    <option value="Servidor">Servidor</option>
-                    <option value="Switch">Switch</option>
-                    <option value="Router">Router</option>
-                    <option value="Storage">Storage (NAS/SAN)</option>
-                    <option value="Firewall">Firewall</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Orientación del Gabinete</label>
-                  <select 
-                    value={newAsset.position}
-                    onChange={(e) => setNewAsset({...newAsset, position: e.target.value})}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-sm text-white focus:outline-none focus:border-cyan-500"
-                  >
-                    <option value="front">Frontal (Front)</option>
-                    <option value="rear">Trasero (Rear)</option>
-                  </select>
-                </div>
-
-                <button 
-                  type="submit"
-                  disabled={!selectedRu}
-                  className={`w-full py-2.5 rounded-lg font-semibold text-sm transition-all ${
-                    selectedRu 
-                      ? 'bg-cyan-600 hover:bg-cyan-500 text-white cursor-pointer' 
-                      : 'bg-slate-700 text-slate-400 cursor-not-allowed'
-                  }`}
-                >
-                  Montar en Rack
-                </button>
-              </form>
-            </div>
-
-            <div className="mt-6 pt-4 border-t border-slate-700 text-xs text-slate-400">
-              <p>💡 <strong className="text-slate-300">Nota técnica:</strong> Las posiciones se validan contra superposiciones y actualizan dinámicamente el porcentaje de ocupación global del centro de datos.</p>
-            </div>
+      {canEdit ? (
+        <section className="panel">
+          <h2>Dimensiones de los tipos de equipo</h2>
+          <p className="muted">Indica la altura RU del modelo antes de montarlo. Los equipos sin dimensión no se pueden asignar a un rack.</p>
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Tipo</th><th>Fabricante / modelo</th><th>Altura (RU)</th><th /></tr></thead>
+              <tbody>
+                {deviceTypes.map((type) => (
+                  <tr key={type.id_tipo}>
+                    <td>{type.categoria}</td>
+                    <td>{type.fabricante} {type.modelo}</td>
+                    <td><input aria-label={`Altura RU ${type.categoria} ${type.modelo}`} type="number" min="1" max="100" value={typeHeights[type.id_tipo] ?? ''} onChange={(event) => setTypeHeights({ ...typeHeights, [type.id_tipo]: event.target.value })} /></td>
+                    <td><button type="button" className="small-button" disabled={working || !typeHeights[type.id_tipo]} onClick={() => saveTypeHeight(type)}>Guardar</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-        </div>
-      </div>
+        </section>
+      ) : null}
     </div>
   );
-};
-
-export default RackElevationPanel;
+}

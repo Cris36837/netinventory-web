@@ -57,6 +57,12 @@ async def initialize_database() -> None:
         )
         await connection.execute(
             text(
+                "ALTER TABLE dispositivos ADD COLUMN IF NOT EXISTS posicion_rack "
+                "VARCHAR(10) NOT NULL DEFAULT 'frontal'"
+            )
+        )
+        await connection.execute(
+            text(
                 "ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS creado_por UUID "
                 "REFERENCES usuarios(id_usuario) ON DELETE SET NULL"
             )

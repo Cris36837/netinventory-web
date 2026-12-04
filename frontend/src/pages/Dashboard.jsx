@@ -20,6 +20,7 @@ const emptyDevice = {
   ip_gestion: '',
   mac_address: '',
   ru_inicio: '',
+  posicion_rack: 'frontal',
   estado_operativo: 'activo',
 };
 
@@ -78,7 +79,8 @@ function toDevicePayload(form) {
     numero_serie: form.numero_serie.trim() || null,
     ip_gestion: form.ip_gestion.trim() || null,
     mac_address: form.mac_address.trim() || null,
-    ru_inicio: form.ru_inicio ? Number(form.ru_inicio) : null,
+    ru_inicio: form.id_rack && form.ru_inicio ? Number(form.ru_inicio) : null,
+    posicion_rack: form.posicion_rack,
     estado_operativo: form.estado_operativo,
   };
 }
@@ -210,6 +212,7 @@ export default function Dashboard() {
       ip_gestion: device.ip_gestion || '',
       mac_address: device.mac_address || '',
       ru_inicio: device.ru_inicio ? String(device.ru_inicio) : '',
+      posicion_rack: device.posicion_rack || 'frontal',
       estado_operativo: device.estado_operativo,
     });
   };
@@ -326,6 +329,7 @@ export default function Dashboard() {
       ['Estado', 'estado_operativo'],
       ['Rack ID', 'id_rack'],
       ['RU inicial', 'ru_inicio'],
+      ['Posición rack', 'posicion_rack'],
     ];
     const csv = [
       columns.map(([label]) => csvCell(label)).join(','),
@@ -514,14 +518,25 @@ export default function Dashboard() {
             </label>
             <label>
               Rack (opcional)
-              <select value={deviceForm.id_rack} onChange={(event) => setDeviceForm({ ...deviceForm, id_rack: event.target.value })}>
+              <select value={deviceForm.id_rack} onChange={(event) => setDeviceForm({
+                ...deviceForm,
+                id_rack: event.target.value,
+                ru_inicio: event.target.value ? deviceForm.ru_inicio : '',
+              })}>
                 <option value="">Sin rack asignado</option>
                 {racks.map((rack) => <option key={rack.id_rack} value={rack.id_rack}>{rack.identificador}</option>)}
               </select>
             </label>
             <label>
-              Unidad RU inicial (opcional)
-              <input type="number" min="1" max="100" value={deviceForm.ru_inicio} onChange={(event) => setDeviceForm({ ...deviceForm, ru_inicio: event.target.value })} />
+              Unidad RU inicial (base)
+              <input type="number" min="1" max="100" required={Boolean(deviceForm.id_rack)} value={deviceForm.ru_inicio} onChange={(event) => setDeviceForm({ ...deviceForm, ru_inicio: event.target.value })} />
+            </label>
+            <label>
+              Posición física
+              <select value={deviceForm.posicion_rack} onChange={(event) => setDeviceForm({ ...deviceForm, posicion_rack: event.target.value })}>
+                <option value="frontal">Frontal</option>
+                <option value="trasero">Trasera</option>
+              </select>
             </label>
             <label>
               Estado operativo
@@ -574,7 +589,7 @@ export default function Dashboard() {
               <thead>
                 <tr>
                   <th><input type="checkbox" aria-label="Seleccionar activos visibles" checked={deviceList.pageItems.length > 0 && deviceList.pageItems.every((device) => selectedDeviceIds.has(device.id_dispositivo))} onChange={toggleVisibleDeviceSelection} /></th>
-                  <th>Host</th><th>Tipo</th><th>IP de gestión</th><th>MAC</th><th>Serie</th><th>Estado</th><th>Rack</th>
+                  <th>Host</th><th>Tipo</th><th>IP de gestión</th><th>MAC</th><th>Serie</th><th>Estado</th><th>Rack / posición</th>
                   {user?.rol !== 'Auditor' ? <th>Acciones</th> : null}
                 </tr>
               </thead>
@@ -588,7 +603,7 @@ export default function Dashboard() {
                     <td>{device.mac_address || '—'}</td>
                     <td>{device.numero_serie || '—'}</td>
                     <td><span className={`status-pill ${device.estado_operativo}`}>{device.estado_operativo}</span></td>
-                    <td>{device.id_rack ?? '—'}</td>
+                    <td>{device.id_rack ? `${racks.find((rack) => rack.id_rack === device.id_rack)?.identificador || device.id_rack} · RU ${device.ru_inicio ?? '—'} ${device.posicion_rack || 'frontal'}` : '—'}</td>
                     {user?.rol !== 'Auditor' ? (
                       <td className="row-actions">
                         <button type="button" className="small-button" onClick={() => editDevice(device)}>Editar</button>
@@ -611,7 +626,16 @@ export default function Dashboard() {
       {activeSection === 'monitoring' ? (
         <MonitoringPanel apiRequest={apiRequest} devices={devices} user={user} />
       ) : null}
-      {activeSection === 'racks' ? <RackElevationPanel apiRequest={apiRequest} racks={racks} devices={devices} user={user} /> : null}
+      {activeSection === 'racks' ? (
+        <RackElevationPanel
+          apiRequest={apiRequest}
+          racks={racks}
+          devices={devices}
+          deviceTypes={deviceTypes}
+          user={user}
+          onChanged={loadData}
+        />
+      ) : null}
       {activeSection === 'sandbox' ? <SandboxPanel apiRequest={apiRequest} devices={devices} user={user} /> : null}
       {activeSection === 'audit' && (user?.rol === 'Admin' || user?.rol === 'Auditor') ? <AuditPanel apiRequest={apiRequest} /> : null}
       

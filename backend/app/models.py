@@ -108,6 +108,7 @@ class Dispositivo(Base):
     ip_gestion = Column(String(45), unique=True)
     mac_address = Column(String(17))
     ru_inicio = Column(Integer)
+    posicion_rack = Column(String(10), nullable=False, default="frontal", server_default="frontal")
     estado_operativo = Column(String(30), nullable=False, default="activo")
     tipo = relationship("TipoDispositivo", back_populates="dispositivos")
     rack = relationship("BastidorRack", back_populates="dispositivos")

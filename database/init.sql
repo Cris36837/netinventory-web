@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS dispositivos (
     ip_gestion VARCHAR(45) UNIQUE,
     mac_address VARCHAR(17),
     ru_inicio INT,
+    posicion_rack VARCHAR(10) NOT NULL DEFAULT 'frontal',
     estado_operativo VARCHAR(30) NOT NULL DEFAULT 'activo',
     CONSTRAINT uq_dispositivos_mac_address UNIQUE (mac_address)
 );
