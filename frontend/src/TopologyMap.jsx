@@ -2,10 +2,42 @@ import { useEffect, useState } from 'react';
 import ReactFlow, { Background, Controls, MiniMap } from 'reactflow';
 import 'reactflow/dist/style.css';
 
-function subnetFor(ip) {
-  if (!ip) return 'Sin IP';
-  const parts = ip.split('.');
-  return parts.length === 4 ? `${parts.slice(0, 3).join('.')}.0/24` : ip;
+function deviceNode(device, segmentId, segmentIndex, deviceIndex) {
+  const probed = Boolean(device.ultimo_sondeo);
+  const available = device.ultimo_sondeo?.estado === 'disponible';
+  return {
+    id: `device-${device.id_dispositivo}`,
+    data: {
+      kind: 'device',
+      device,
+      probed,
+      available,
+      label: (
+        <div>
+          <strong>{device.nombre_host}</strong>
+          <small>{device.ip_gestion || 'Sin IP de gestión'}</small>
+        </div>
+      ),
+    },
+    position: { x: segmentIndex * 320 + 45, y: 145 + deviceIndex * 105 },
+    style: {
+      background: probed ? (available ? '#064e3b' : '#7f1d1d') : '#1e293b',
+      color: '#f8fafc',
+      border: `1px solid ${probed ? (available ? '#34d399' : '#fb7185') : '#64748b'}`,
+      borderRadius: '10px',
+      minWidth: '160px',
+      padding: '10px',
+      textAlign: 'center',
+      fontSize: '12px',
+    },
+    edge: {
+      id: `edge-${segmentId}-device-${device.id_dispositivo}`,
+      source: segmentId,
+      target: `device-${device.id_dispositivo}`,
+      animated: probed && available,
+      style: { stroke: probed ? (available ? '#34d399' : '#fb7185') : '#64748b' },
+    },
+  };
 }
 
 export default function TopologyMap({ apiRequest }) {
@@ -19,76 +51,72 @@ export default function TopologyMap({ apiRequest }) {
     let active = true;
     const load = async () => {
       try {
-        const devices = await apiRequest('/api/v1/monitoring/status');
+        const topology = await apiRequest('/api/v1/monitoring/topology');
         if (!active) return;
 
-        const groups = new Map();
-        devices.forEach((device) => {
-          const subnet = subnetFor(device.ip_gestion);
-          if (!groups.has(subnet)) groups.set(subnet, []);
-          groups.get(subnet).push(device);
-        });
-
+        const groups = [
+          ...topology.segments.map((segment) => ({
+            id: `segment-${segment.id_vlan}`,
+            label: segment.nombre_segmento,
+            detail: `VLAN ${segment.etiqueta_vlan} · ${segment.cidr}`,
+            devices: segment.devices,
+          })),
+          ...(topology.unassigned_devices.length
+            ? [{
+              id: 'segment-unassigned',
+              label: 'Sin segmento IPAM',
+              detail: 'Activos fuera de las subredes configuradas',
+              devices: topology.unassigned_devices,
+            }]
+            : []),
+        ];
         const generatedNodes = [];
         const generatedEdges = [];
-        [...groups.entries()].forEach(([subnet, devicesInSubnet], subnetIndex) => {
-          const clusterId = `subnet-${subnetIndex}`;
+        const allDevices = [];
+
+        groups.forEach((group, segmentIndex) => {
           generatedNodes.push({
-            id: clusterId,
-            data: { label: subnet },
-            position: { x: subnetIndex * 300 + 30, y: 40 },
+            id: group.id,
+            data: {
+              kind: 'segment',
+              label: (
+                <div>
+                  <strong>{group.label}</strong>
+                  <small>{group.detail}</small>
+                </div>
+              ),
+            },
+            position: { x: segmentIndex * 320 + 30, y: 35 },
             style: {
               background: '#172554',
               color: '#bfdbfe',
               border: '1px solid #60a5fa',
-              borderRadius: '999px',
-              padding: '9px 14px',
+              borderRadius: '10px',
+              minWidth: '190px',
+              padding: '10px',
+              textAlign: 'center',
               fontSize: '12px',
-              fontWeight: 800,
             },
           });
 
-          devicesInSubnet.forEach((device, deviceIndex) => {
-            const available = device.ultimo_sondeo?.estado === 'disponible';
-            const probed = Boolean(device.ultimo_sondeo);
-            const deviceId = `device-${device.id_dispositivo}`;
-            generatedNodes.push({
-              id: deviceId,
-              data: {
-                label: (
-                  <div>
-                    <strong>{device.nombre_host}</strong>
-                    <small>{device.ip_gestion || 'Sin IP'}</small>
-                  </div>
-                ),
-              },
-              position: { x: subnetIndex * 300 + 40, y: 150 + deviceIndex * 110 },
-              style: {
-                background: probed ? (available ? '#064e3b' : '#7f1d1d') : '#1e293b',
-                color: '#f8fafc',
-                border: `1px solid ${probed ? (available ? '#34d399' : '#fb7185') : '#64748b'}`,
-                borderRadius: '10px',
-                minWidth: '150px',
-                padding: '10px',
-                textAlign: 'center',
-                fontSize: '12px',
-              },
-            });
-            generatedEdges.push({
-              id: `edge-${clusterId}-${deviceId}`,
-              source: clusterId,
-              target: deviceId,
-              animated: probed && available,
-              style: { stroke: probed ? (available ? '#34d399' : '#fb7185') : '#64748b' },
-            });
+          group.devices.forEach((device, deviceIndex) => {
+            const node = deviceNode(device, group.id, segmentIndex, deviceIndex);
+            generatedNodes.push(node);
+            generatedEdges.push(node.edge);
+            allDevices.push(device);
           });
         });
 
         setNodes(generatedNodes);
         setEdges(generatedEdges);
+        setSelectedDevice((current) => (
+          current
+            ? allDevices.find((device) => device.id_dispositivo === current.id_dispositivo) || null
+            : null
+        ));
         setError('');
       } catch (requestError) {
-        setError(requestError.message || 'No se pudo cargar la topología.');
+        if (active) setError(requestError.message || 'No se pudo cargar la topología.');
       } finally {
         if (active) setLoading(false);
       }
@@ -109,7 +137,7 @@ export default function TopologyMap({ apiRequest }) {
       <div className="panel-heading topology-heading">
         <div>
           <h2>Topología lógica de red</h2>
-          <p className="muted">Nodos agrupados por segmento /24 y coloreados según el último sondeo.</p>
+          <p className="muted">Segmentos IPAM, activos asociados y disponibilidad del último sondeo.</p>
         </div>
         <div className="topology-legend">
           <span><i className="available" />Disponible</span>
@@ -126,30 +154,24 @@ export default function TopologyMap({ apiRequest }) {
             : selectedDevice.ultimo_sondeo ? 'Sin respuesta' : 'Pendiente'}</span>
         </div>
       ) : null}
+      {!nodes.length ? <p className="muted">No hay segmentos ni activos para mostrar.</p> : null}
       <div className="topology-canvas">
         <ReactFlow
           nodes={nodes}
           edges={edges}
           fitView
-          onNodeClick={(_, node) => {
-            if (!node.id.startsWith('device-')) return;
-            const id = Number(node.id.replace('device-', ''));
-            apiRequest('/api/v1/monitoring/status')
-              .then((devices) => setSelectedDevice(devices.find((device) => device.id_dispositivo === id) || null))
-              .catch(() => setSelectedDevice(null));
-          }}
+          onNodeClick={(_, node) => setSelectedDevice(node.data.device || null)}
+          onPaneClick={() => setSelectedDevice(null)}
         >
           <Background color="#334155" gap={18} />
           <Controls />
           <MiniMap
             style={{ background: '#0f172a' }}
-            nodeColor={(node) => (
-              node.style?.border?.includes('#34d399')
-                ? '#34d399'
-                : node.style?.border?.includes('#fb7185')
-                  ? '#fb7185'
-                  : '#64748b'
-            )}
+            nodeColor={(node) => {
+              if (node.data.kind === 'segment') return '#60a5fa';
+              if (!node.data.probed) return '#64748b';
+              return node.data.available ? '#34d399' : '#fb7185';
+            }}
           />
         </ReactFlow>
       </div>

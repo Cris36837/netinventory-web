@@ -151,10 +151,7 @@ export default function MonitoringPanel({ apiRequest, devices, user }) {
   }, [apiRequest, appliedResultsSearch, resultsOffset, resultsPageSize]);
 
   useEffect(() => {
-    if (!historyDeviceId) {
-      setHistory([]);
-      return undefined;
-    }
+    if (!historyDeviceId) return undefined;
     let active = true;
     const loadHistory = async () => {
       setHistoryLoading(true);
@@ -336,7 +333,13 @@ export default function MonitoringPanel({ apiRequest, devices, user }) {
         </div>
         <label className="monitoring-field">
           Activo
-          <select value={historyDeviceId} onChange={(event) => setHistoryDeviceId(event.target.value)}>
+          <select
+            value={historyDeviceId}
+            onChange={(event) => {
+              setHistory([]);
+              setHistoryDeviceId(event.target.value);
+            }}
+          >
             <option value="">Selecciona un activo</option>
             {devices.filter((device) => device.ip_gestion).map((device) => (
               <option key={device.id_dispositivo} value={device.id_dispositivo}>
@@ -345,9 +348,10 @@ export default function MonitoringPanel({ apiRequest, devices, user }) {
             ))}
           </select>
         </label>
-        {historyLoading ? <p className="muted">Cargando historial…</p> : (
+        {!historyDeviceId ? <p className="muted">Selecciona un activo para consultar su historial.</p> : null}
+        {historyLoading ? <p className="muted">Cargando historial…</p> : historyDeviceId ? (
           <MonitoringHistoryChart history={history} />
-        )}
+        ) : null}
       </article>
 
       <article className="panel">

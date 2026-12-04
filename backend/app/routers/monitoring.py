@@ -1,4 +1,5 @@
 import asyncio
+import ipaddress
 import logging
 from typing import Annotated, Literal
 
@@ -8,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import get_db
-from ..models import Dispositivo, ResultadoSondeo, Usuario
+from ..models import Dispositivo, ResultadoSondeo, Subred, Usuario
 from ..monitoring import check_tcp_port, check_udp_port, ping_host, save_probe
 from .auth import get_current_user, require_roles
 
@@ -64,6 +65,32 @@ async def run_scan(host: str, request: PortScanRequest) -> list[dict]:
             return await checker(host, port)
 
     return await asyncio.gather(*(check(port) for port in request.puertos))
+
+
+async def latest_automatic_probes(db: AsyncSession) -> dict[int, ResultadoSondeo]:
+    latest_ids = (
+        select(func.max(ResultadoSondeo.id_resultado))
+        .where(ResultadoSondeo.origen == "automatico", ResultadoSondeo.tipo == "icmp")
+        .group_by(ResultadoSondeo.id_dispositivo)
+    )
+    result = await db.execute(
+        select(ResultadoSondeo).where(ResultadoSondeo.id_resultado.in_(latest_ids))
+    )
+    return {probe.id_dispositivo: probe for probe in result.scalars()}
+
+
+def serialize_device_status(
+    device: Dispositivo,
+    latest: dict[int, ResultadoSondeo],
+) -> dict:
+    probe = latest.get(device.id_dispositivo)
+    return {
+        "id_dispositivo": device.id_dispositivo,
+        "nombre_host": device.nombre_host,
+        "ip_gestion": device.ip_gestion,
+        "estado_operativo": device.estado_operativo,
+        "ultimo_sondeo": serialize_result(probe) if probe else None,
+    }
 
 
 @router.post("/devices/{device_id}/diagnostics/ping")
@@ -130,29 +157,61 @@ async def monitoring_status(
         select(Dispositivo).order_by(Dispositivo.nombre_host)
     )
     devices = devices_result.scalars().all()
-    latest_ids = (
-        select(func.max(ResultadoSondeo.id_resultado))
-        .where(ResultadoSondeo.origen == "automatico", ResultadoSondeo.tipo == "icmp")
-        .group_by(ResultadoSondeo.id_dispositivo)
+    latest = await latest_automatic_probes(db)
+    return [serialize_device_status(device, latest) for device in devices]
+
+
+@router.get("/monitoring/topology")
+async def monitoring_topology(
+    _: Annotated[Usuario, Depends(get_current_user)],
+    db: AsyncSession = Depends(get_db),
+):
+    devices_result = await db.execute(
+        select(Dispositivo).order_by(Dispositivo.nombre_host)
     )
-    result = await db.execute(
-        select(ResultadoSondeo).where(ResultadoSondeo.id_resultado.in_(latest_ids))
+    devices = devices_result.scalars().all()
+    subnets_result = await db.execute(
+        select(Subred).order_by(Subred.etiqueta_vlan)
     )
-    latest = {probe.id_dispositivo: probe for probe in result.scalars()}
-    return [
+    subnets = subnets_result.scalars().all()
+    latest = await latest_automatic_probes(db)
+
+    segments = [
         {
-            "id_dispositivo": device.id_dispositivo,
-            "nombre_host": device.nombre_host,
-            "ip_gestion": device.ip_gestion,
-            "estado_operativo": device.estado_operativo,
-            "ultimo_sondeo": (
-                serialize_result(latest[device.id_dispositivo])
-                if device.id_dispositivo in latest
-                else None
-            ),
+            "id_vlan": subnet.id_vlan,
+            "etiqueta_vlan": subnet.etiqueta_vlan,
+            "nombre_segmento": subnet.nombre_segmento,
+            "cidr": subnet.cidr,
+            "devices": [],
         }
-        for device in devices
+        for subnet in subnets
     ]
+    networks = [
+        (segment, ipaddress.ip_network(segment["cidr"]))
+        for segment in segments
+    ]
+    unassigned_devices = []
+
+    for device in devices:
+        status = serialize_device_status(device, latest)
+        address = ipaddress.ip_address(device.ip_gestion) if device.ip_gestion else None
+        matching_segment = next(
+            (
+                segment
+                for segment, network in networks
+                if address is not None and address.version == network.version and address in network
+            ),
+            None,
+        )
+        if matching_segment is None:
+            unassigned_devices.append(status)
+        else:
+            matching_segment["devices"].append(status)
+
+    return {
+        "segments": segments,
+        "unassigned_devices": unassigned_devices,
+    }
 
 
 @router.get("/monitoring/results/page")

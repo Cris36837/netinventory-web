@@ -359,6 +359,14 @@ npm run preview
 
 El servicio frontend definido en Compose ejecuta el servidor de desarrollo de Vite, no el contenido de `dist`.
 
+## HU-11: historial gráfico de monitoreo
+
+En **Diagnóstico y monitoreo**, selecciona un activo con IP de gestión para consultar y graficar hasta 50 mediciones ICMP recientes de latencia y disponibilidad. La gráfica se actualiza cada 30 segundos. La API ofrece `GET /api/v1/devices/{device_id}/history?limit=50` a usuarios autenticados.
+
+## HU-12: topología lógica interactiva
+
+En **Topología de red**, el diagrama interactivo agrupa los activos según las subredes CIDR configuradas en IPAM; los equipos sin una subred coincidente aparecen como no asignados. Los colores muestran el último sondeo ICMP automático. El endpoint autenticado `GET /api/v1/monitoring/topology` entrega la topología y el diagrama se actualiza cada 30 segundos.
+
 ## ¿Qué son `frontend/dist` y `frontend/node_modules`?
 
 - **`dist/`** contiene los archivos estáticos generados por `npm run build` (HTML, JavaScript, CSS y recursos optimizados). Se puede regenerar cuando sea necesario; no es el código fuente editable. Se ignora en Git y no es necesario conservarlo para ejecutar el modo de desarrollo de Compose.
