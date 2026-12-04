@@ -221,7 +221,10 @@ async def get_device_monitoring_history(
 
     query = (
         select(ResultadoSondeo)
-        .where(ResultadoSondeo.id_dispositivo == device_id)
+        .where(
+            ResultadoSondeo.id_dispositivo == device_id,
+            ResultadoSondeo.tipo == "icmp",
+        )
         .order_by(ResultadoSondeo.fecha_sondeo.desc())
         .limit(limit)
     )

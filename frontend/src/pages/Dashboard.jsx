@@ -617,9 +617,7 @@ export default function Dashboard() {
       
       {activeSection === 'topology' ? (
         <section className="panel">
-          <div className="h-[600px] w-full border border-slate-700 rounded-lg overflow-hidden bg-slate-900">
-            <TopologyMap />
-          </div>
+          <TopologyMap apiRequest={apiRequest} />
         </section>
       ) : null}
 

@@ -3,6 +3,77 @@ import { formatApiError } from '../utils/errors';
 import ListControls from './ListControls';
 import useSearchPagination from '../utils/useSearchPagination';
 
+function MonitoringHistoryChart({ history }) {
+  const width = 760;
+  const height = 280;
+  const left = 52;
+  const right = 18;
+  const top = 20;
+  const latencyBottom = 190;
+  const availabilityY = 238;
+  const latencyValues = history
+    .map((point) => point.latencia_ms)
+    .filter((value) => value != null);
+  const maxLatency = Math.max(50, ...latencyValues);
+  const xFor = (index) => history.length <= 1
+    ? left + (width - left - right) / 2
+    : left + (index * (width - left - right)) / (history.length - 1);
+  const yForLatency = (value) => (
+    latencyBottom - ((Number(value) || 0) / maxLatency) * (latencyBottom - top)
+  );
+  const points = history
+    .map((point, index) => (
+      point.latencia_ms != null ? `${xFor(index)},${yForLatency(point.latencia_ms)}` : null
+    ))
+    .filter(Boolean)
+    .join(' ');
+
+  if (!history.length) {
+    return <p className="muted">No hay mediciones ICMP en el periodo seleccionado.</p>;
+  }
+
+  return (
+    <div className="monitoring-chart">
+      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Gráfica de latencia y disponibilidad">
+        {[0, 0.25, 0.5, 0.75, 1].map((ratio) => {
+          const y = top + (latencyBottom - top) * ratio;
+          return (
+            <g key={ratio}>
+              <line x1={left} x2={width - right} y1={y} y2={y} className="chart-grid-line" />
+              <text x={left - 8} y={y + 4} textAnchor="end" className="chart-label">
+                {Math.round(maxLatency * (1 - ratio))} ms
+              </text>
+            </g>
+          );
+        })}
+        {points ? <polyline points={points} className="chart-latency-line" /> : null}
+        {history.map((point, index) => {
+          const available = point.estado === 'disponible';
+          return (
+            <g key={`${point.fecha_sondeo}-${index}`}>
+              {point.latencia_ms != null ? (
+                <circle cx={xFor(index)} cy={yForLatency(point.latencia_ms)} r="4"
+                  className={available ? 'chart-point available' : 'chart-point unavailable'} />
+              ) : null}
+              <line x1={xFor(index)} x2={xFor(index)} y1={availabilityY - 12} y2={availabilityY + 12}
+                className={available ? 'availability-line available' : 'availability-line unavailable'} />
+              <circle cx={xFor(index)} cy={availabilityY} r="5"
+                className={available ? 'availability-dot available' : 'availability-dot unavailable'} />
+            </g>
+          );
+        })}
+        <text x={left} y={218} className="chart-axis-title">Disponibilidad</text>
+        <text x={left} y={262} className="chart-label">{history[0]?.fecha_sondeo || ''}</text>
+        {history.length > 1 ? (
+          <text x={width - right} y={262} textAnchor="end" className="chart-label">
+            {history[history.length - 1]?.fecha_sondeo || ''}
+          </text>
+        ) : null}
+      </svg>
+    </div>
+  );
+}
+
 export default function MonitoringPanel({ apiRequest, devices, user }) {
   const [statuses, setStatuses] = useState([]);
   const [results, setResults] = useState([]);
@@ -18,6 +89,9 @@ export default function MonitoringPanel({ apiRequest, devices, user }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [working, setWorking] = useState(false);
+  const [historyDeviceId, setHistoryDeviceId] = useState('');
+  const [history, setHistory] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
   const canTest = user.rol === 'Admin' || user.rol === 'Técnico';
   const statusList = useSearchPagination(statuses.filter((item) => item.ip_gestion));
   const matchingDevices = devices.filter((device) => (
@@ -75,6 +149,31 @@ export default function MonitoringPanel({ apiRequest, devices, user }) {
       window.clearInterval(timer);
     };
   }, [apiRequest, appliedResultsSearch, resultsOffset, resultsPageSize]);
+
+  useEffect(() => {
+    if (!historyDeviceId) {
+      setHistory([]);
+      return undefined;
+    }
+    let active = true;
+    const loadHistory = async () => {
+      setHistoryLoading(true);
+      try {
+        const data = await apiRequest(`/api/v1/devices/${historyDeviceId}/history?limit=50`);
+        if (active) setHistory(data.history || []);
+      } catch (loadError) {
+        if (active) setError(formatApiError(loadError));
+      } finally {
+        if (active) setHistoryLoading(false);
+      }
+    };
+    loadHistory();
+    const timer = window.setInterval(loadHistory, 30000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [apiRequest, historyDeviceId]);
 
   const runPing = async () => {
     if (!deviceId) return;
@@ -226,6 +325,29 @@ export default function MonitoringPanel({ apiRequest, devices, user }) {
           </table>
           {!statusList.total ? <p className="muted">No hay activos con IP de gestión para monitorear.</p> : null}
         </div>
+      </article>
+
+      <article className="panel">
+        <div className="panel-heading">
+          <div>
+            <h2>Historial de latencia y disponibilidad</h2>
+            <p className="muted">Hasta 50 mediciones ICMP recientes del activo seleccionado.</p>
+          </div>
+        </div>
+        <label className="monitoring-field">
+          Activo
+          <select value={historyDeviceId} onChange={(event) => setHistoryDeviceId(event.target.value)}>
+            <option value="">Selecciona un activo</option>
+            {devices.filter((device) => device.ip_gestion).map((device) => (
+              <option key={device.id_dispositivo} value={device.id_dispositivo}>
+                {device.nombre_host} · {device.ip_gestion}
+              </option>
+            ))}
+          </select>
+        </label>
+        {historyLoading ? <p className="muted">Cargando historial…</p> : (
+          <MonitoringHistoryChart history={history} />
+        )}
       </article>
 
       <article className="panel">

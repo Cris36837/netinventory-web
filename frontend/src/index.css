@@ -739,6 +739,65 @@ td small {
   margin: 14px 0 20px;
 }
 
+.monitoring-chart {
+  width: 100%;
+  margin-top: 18px;
+  overflow-x: auto;
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  border-radius: 12px;
+  background: rgba(2, 8, 23, 0.45);
+}
+
+.monitoring-chart svg {
+  display: block;
+  width: min(100%, 900px);
+  min-width: 620px;
+  height: auto;
+  margin: 0 auto;
+}
+
+.chart-grid-line {
+  stroke: rgba(148, 163, 184, 0.16);
+  stroke-width: 1;
+}
+
+.chart-label,
+.chart-axis-title {
+  fill: #94a3b8;
+  font-size: 11px;
+}
+
+.chart-axis-title {
+  fill: #cbd5e1;
+  font-weight: 700;
+}
+
+.chart-latency-line {
+  fill: none;
+  stroke: #38bdf8;
+  stroke-width: 3;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.chart-point.available,
+.availability-dot.available {
+  fill: #34d399;
+}
+
+.chart-point.unavailable,
+.availability-dot.unavailable {
+  fill: #fb7185;
+}
+
+.availability-line.available {
+  stroke: #34d399;
+}
+
+.availability-line.unavailable {
+  stroke: #fb7185;
+}
+
 .monitoring-scan-form {
   margin-bottom: 0;
   padding-top: 18px;
@@ -758,6 +817,70 @@ td small {
 
 .panel-heading .muted {
   margin-top: 0;
+}
+
+.topology-container {
+  display: grid;
+  gap: 14px;
+}
+
+.topology-heading {
+  align-items: center;
+}
+
+.topology-legend {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  color: #cbd5e1;
+  font-size: 0.78rem;
+}
+
+.topology-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.topology-legend i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.topology-legend i.available { background: #34d399; }
+.topology-legend i.unavailable { background: #fb7185; }
+.topology-legend i.pending { background: #64748b; }
+
+.topology-selection {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border: 1px solid rgba(96, 165, 250, 0.22);
+  border-radius: 10px;
+  background: rgba(30, 41, 59, 0.55);
+  color: #bfdbfe;
+}
+
+.topology-canvas {
+  height: 520px;
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 12px;
+  background: #020617;
+}
+
+.topology-canvas .react-flow__node div {
+  display: grid;
+  gap: 3px;
+}
+
+.topology-canvas .react-flow__node small {
+  color: #cbd5e1;
+  font-size: 10px;
 }
 
 .topbar {

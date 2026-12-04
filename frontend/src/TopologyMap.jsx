@@ -2,85 +2,157 @@ import { useEffect, useState } from 'react';
 import ReactFlow, { Background, Controls, MiniMap } from 'reactflow';
 import 'reactflow/dist/style.css';
 
-const TopologyMap = () => {
+function subnetFor(ip) {
+  if (!ip) return 'Sin IP';
+  const parts = ip.split('.');
+  return parts.length === 4 ? `${parts.slice(0, 3).join('.')}.0/24` : ip;
+}
+
+export default function TopologyMap({ apiRequest }) {
   const [nodes, setNodes] = useState([]);
   const [edges, setEdges] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [selectedDevice, setSelectedDevice] = useState(null);
 
   useEffect(() => {
-    // Consultamos el estado de los dispositivos para mapearlos como nodos
-    fetch('/api/v1/monitoring/status', {
-      headers: {
-        'Authorization': `Bearer ${localStorage.getItem('token')}`
-      }
-    })
-      .then(res => res.json())
-      .then(data => {
-        const generatedNodes = data.map((device, index) => {
-          const x = (index % 3) * 250 + 100;
-          const y = Math.floor(index / 3) * 150 + 100;
+    let active = true;
+    const load = async () => {
+      try {
+        const devices = await apiRequest('/api/v1/monitoring/status');
+        if (!active) return;
 
-          return {
-            id: String(device.id_dispositivo),
-            data: { label: `${device.nombre_host}\n(${device.ip_gestion || 'Sin IP'})` },
-            position: { x, y },
-            style: { 
-              background: '#1F2937', 
-              color: '#F3F4F6', 
-              border: '1px solid #3B82F6',
-              borderRadius: '8px',
-              padding: '10px',
-              fontSize: '12px',
-              textAlign: 'center'
-            }
-          };
+        const groups = new Map();
+        devices.forEach((device) => {
+          const subnet = subnetFor(device.ip_gestion);
+          if (!groups.has(subnet)) groups.set(subnet, []);
+          groups.get(subnet).push(device);
         });
 
+        const generatedNodes = [];
         const generatedEdges = [];
-        if (generatedNodes.length > 1) {
-          for (let i = 1; i < generatedNodes.length; i++) {
-            generatedEdges.push({
-              id: `e-${generatedNodes[0].id}-${generatedNodes[i].id}`,
-              source: generatedNodes[0].id,
-              target: generatedNodes[i].id,
-              animated: true,
-              style: { stroke: '#3B82F6' }
+        [...groups.entries()].forEach(([subnet, devicesInSubnet], subnetIndex) => {
+          const clusterId = `subnet-${subnetIndex}`;
+          generatedNodes.push({
+            id: clusterId,
+            data: { label: subnet },
+            position: { x: subnetIndex * 300 + 30, y: 40 },
+            style: {
+              background: '#172554',
+              color: '#bfdbfe',
+              border: '1px solid #60a5fa',
+              borderRadius: '999px',
+              padding: '9px 14px',
+              fontSize: '12px',
+              fontWeight: 800,
+            },
+          });
+
+          devicesInSubnet.forEach((device, deviceIndex) => {
+            const available = device.ultimo_sondeo?.estado === 'disponible';
+            const probed = Boolean(device.ultimo_sondeo);
+            const deviceId = `device-${device.id_dispositivo}`;
+            generatedNodes.push({
+              id: deviceId,
+              data: {
+                label: (
+                  <div>
+                    <strong>{device.nombre_host}</strong>
+                    <small>{device.ip_gestion || 'Sin IP'}</small>
+                  </div>
+                ),
+              },
+              position: { x: subnetIndex * 300 + 40, y: 150 + deviceIndex * 110 },
+              style: {
+                background: probed ? (available ? '#064e3b' : '#7f1d1d') : '#1e293b',
+                color: '#f8fafc',
+                border: `1px solid ${probed ? (available ? '#34d399' : '#fb7185') : '#64748b'}`,
+                borderRadius: '10px',
+                minWidth: '150px',
+                padding: '10px',
+                textAlign: 'center',
+                fontSize: '12px',
+              },
             });
-          }
-        }
+            generatedEdges.push({
+              id: `edge-${clusterId}-${deviceId}`,
+              source: clusterId,
+              target: deviceId,
+              animated: probed && available,
+              style: { stroke: probed ? (available ? '#34d399' : '#fb7185') : '#64748b' },
+            });
+          });
+        });
 
         setNodes(generatedNodes);
         setEdges(generatedEdges);
-        setLoading(false);
-      })
-      .catch(err => {
-        console.error("Error al cargar la topología de red:", err);
-        setLoading(false);
-      });
-  }, []);
+        setError('');
+      } catch (requestError) {
+        setError(requestError.message || 'No se pudo cargar la topología.');
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    load();
+    const timer = window.setInterval(load, 30000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [apiRequest]);
 
-  if (loading) return <div className="text-gray-400 p-6">Cargando topología lógica de red...</div>;
+  if (loading) return <div className="muted">Cargando topología lógica de red…</div>;
+  if (error) return <div className="error-box page-message">{error}</div>;
 
   return (
-    <div className="bg-gray-900 p-4 rounded-xl border border-gray-800 shadow-lg h-[600px] w-full">
-      <div className="mb-3 flex justify-between items-center">
-        <h3 className="text-lg font-semibold text-white">Topología Lógica de Red (HU-12)</h3>
-        <span className="text-xs text-gray-400">Interactiva / Zoom y Desplazamiento activo</span>
+    <div className="topology-container">
+      <div className="panel-heading topology-heading">
+        <div>
+          <h2>Topología lógica de red</h2>
+          <p className="muted">Nodos agrupados por segmento /24 y coloreados según el último sondeo.</p>
+        </div>
+        <div className="topology-legend">
+          <span><i className="available" />Disponible</span>
+          <span><i className="unavailable" />Sin respuesta</span>
+          <span><i className="pending" />Pendiente</span>
+        </div>
       </div>
-      
-      <div className="h-[520px] w-full bg-gray-950 rounded-lg border border-gray-800">
+      {selectedDevice ? (
+        <div className="topology-selection">
+          <strong>{selectedDevice.nombre_host}</strong>
+          <span>{selectedDevice.ip_gestion || 'Sin IP'}</span>
+          <span>{selectedDevice.ultimo_sondeo?.estado === 'disponible'
+            ? `Disponible · ${selectedDevice.ultimo_sondeo.latencia_ms ?? '—'} ms`
+            : selectedDevice.ultimo_sondeo ? 'Sin respuesta' : 'Pendiente'}</span>
+        </div>
+      ) : null}
+      <div className="topology-canvas">
         <ReactFlow
           nodes={nodes}
           edges={edges}
           fitView
+          onNodeClick={(_, node) => {
+            if (!node.id.startsWith('device-')) return;
+            const id = Number(node.id.replace('device-', ''));
+            apiRequest('/api/v1/monitoring/status')
+              .then((devices) => setSelectedDevice(devices.find((device) => device.id_dispositivo === id) || null))
+              .catch(() => setSelectedDevice(null));
+          }}
         >
-          <Background color="#374151" gap={16} />
+          <Background color="#334155" gap={18} />
           <Controls />
-          <MiniMap style={{ background: '#111827' }} nodeColor="#3B82F6" />
+          <MiniMap
+            style={{ background: '#0f172a' }}
+            nodeColor={(node) => (
+              node.style?.border?.includes('#34d399')
+                ? '#34d399'
+                : node.style?.border?.includes('#fb7185')
+                  ? '#fb7185'
+                  : '#64748b'
+            )}
+          />
         </ReactFlow>
       </div>
     </div>
   );
-};
-
-export default TopologyMap;
+}
